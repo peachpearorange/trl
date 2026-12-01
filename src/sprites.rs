@@ -1,6 +1,4 @@
-use std::{collections::HashMap, sync::OnceLock};
-
-pub use crate::engine::assets::load_asset_bytes;
+use std::sync::OnceLock;
 
 use {crate::engine::prelude::*,
      image::{RgbaImage, imageops}};
@@ -24,29 +22,11 @@ pub struct TileLayer {
   pub select: TileSelect
 }
 
-/// Handle and per-tile layer-range data for the baked tileset.
+/// Baked tileset (layers stacked vertically) and per-tile layer ranges.
 pub struct TilesetInfo {
-  pub handle: Handle<Image>,
+  pub image: Image,
   /// Indexed by `Tile as usize`.
   pub layer_range: Vec<TileLayer>
-}
-
-/// Cache key for baked palette sprites (path + instance colors).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PaletteKey {
-  pub path: &'static str,
-  pub primary: [u8; 4],
-  pub secondary: [u8; 4]
-}
-
-fn quantize_srgba(c: Color) -> [u8; 4] {
-  let s = c.to_srgba();
-  [
-    (s.red * 255.0).clamp(0.0, 255.0).round() as u8,
-    (s.green * 255.0).clamp(0.0, 255.0).round() as u8,
-    (s.blue * 255.0).clamp(0.0, 255.0).round() as u8,
-    (s.alpha * 255.0).clamp(0.0, 255.0).round() as u8
-  ]
 }
 
 /// Maps PNG pixels: near-black → primary, near-white → secondary, transparent unchanged.
@@ -102,79 +82,21 @@ fn bake_palette_png(img: &RgbaImage, primary: Color, secondary: Color) -> Vec<u8
     .collect()
 }
 
-/// CPU-baked image: black/white mask PNG becomes two-tone colors per instance.
-#[derive(Resource, Default)]
-pub struct PaletteImageCache(pub HashMap<PaletteKey, Handle<Image>>);
-
-pub fn bake_palette_rgba(path: &str, primary: Color, secondary: Color) -> RgbaImage {
-  let bytes = load_asset_bytes(path);
-  let dyn_img = image::load_from_memory(&bytes)
-    .unwrap_or_else(|e| panic!("bake_palette_rgba: failed to decode {path}: {e}"));
-  let rgba = dyn_img.to_rgba8();
-  let (w, h) = rgba.dimensions();
-  let data = bake_palette_png(&rgba, primary, secondary);
-  RgbaImage::from_raw(w, h, data).unwrap()
-}
-
-/// Loads `assets/<path>`, remaps black→`primary` and white→`secondary`, caches by key.
-pub fn palette_sprite_handle(
-  path: &'static str,
-  primary: Color,
-  secondary: Color,
-  cache: &mut PaletteImageCache,
-  images: &mut Assets<Image>
-) -> Handle<Image> {
-  let key = PaletteKey {
-    path,
-    primary: quantize_srgba(primary),
-    secondary: quantize_srgba(secondary)
+/// `assets/<path>` with black → `primary`, white → `secondary` baked in.
+pub fn palette_image(path: &str, primary: Color, secondary: Color) -> Image {
+  let rgba = match image::load_from_memory(&load_asset_bytes(path)) {
+    Ok(i) => i.to_rgba8(),
+    Err(e) => {
+      crate::log_error!("palette_image: failed to decode {path}: {e}");
+      return Image::filled(1, 1, [255, 0, 255, 255]);
+    }
   };
-  if let Some(h) = cache.0.get(&key) {
-    h.clone()
-  } else {
-    let bytes = load_asset_bytes(path);
-    let dyn_img = image::load_from_memory(&bytes)
-      .unwrap_or_else(|e| panic!("palette_sprite_handle: failed to decode {path}: {e}"));
-    let rgba = dyn_img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let data = bake_palette_png(&rgba, primary, secondary);
-    let handle = images.add(Image::new(
-      Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-      TextureDimension::D2,
-      data,
-      TextureFormat::Rgba8UnormSrgb,
-      RenderAssetUsages::RENDER_WORLD
-    ));
-    cache.0.insert(key, handle.clone());
-    handle
-  }
+  let (w, h) = rgba.dimensions();
+  Image::rgba(w, h, bake_palette_png(&rgba, primary, secondary))
 }
 
-/// Cached per-char sprites generated from FiraMono. The bake is a pure black
-/// silhouette on transparent with no AA gradient, so the cache is keyed by
-/// char alone — the actual ink color is applied via `RecolorMaterial` at draw.
-#[derive(Resource, Default)]
-pub struct CharGlyphCache(pub HashMap<char, Handle<Image>>);
-
-pub fn char_glyph_handle(
-  ch: char,
-  cache: &mut CharGlyphCache,
-  images: &mut Assets<Image>
-) -> Handle<Image> {
-  if let Some(h) = cache.0.get(&ch) {
-    return h.clone();
-  }
-  let data = render_char_image(ch);
-  let handle = images.add(Image::new(
-    Extent3d { width: 20, height: 20, depth_or_array_layers: 1 },
-    TextureDimension::D2,
-    data,
-    TextureFormat::Rgba8UnormSrgb,
-    RenderAssetUsages::RENDER_WORLD
-  ));
-  cache.0.insert(ch, handle.clone());
-  handle
-}
+/// A 20×20 black silhouette of `ch` (recoloured at draw time).
+pub fn char_image(ch: char) -> Image { Image::rgba(20, 20, render_char_image(ch)) }
 
 fn render_char_image(ch: char) -> Vec<u8> {
   use ab_glyph::{Font, FontVec, PxScale};
@@ -313,7 +235,7 @@ const CONNECTED_LOOKUP: [(usize, Transform); 16] = [
 /// `SpritePackRandom` tiles expand to paths × 8 orientation layers each;
 /// `ConnectedSprite` tiles expand to 16 layers indexed by neighbor mask.
 /// Returns `TilesetInfo` with the image handle and a per-tile layer index.
-pub fn build_tileset(images: &mut Assets<Image>) -> TilesetInfo {
+pub fn build_tileset() -> TilesetInfo {
   use crate::tiles::{Tile, TileRenderMode};
   let s = crate::SPRITE_TEXELS as u32;
   let layer_bytes = (s * s * 4) as usize;
@@ -418,16 +340,8 @@ pub fn build_tileset(images: &mut Assets<Image>) -> TilesetInfo {
   }
 
   let n = current_layer as u32;
-  // Layers are stored one after another (a vertical strip); the tilemap
-  // composer indexes them by `tileset_index`.
-  let img = Image::new(
-    Extent3d { width: s, height: s, depth_or_array_layers: n },
-    TextureDimension::D2,
-    data,
-    TextureFormat::Rgba8UnormSrgb,
-    RenderAssetUsages::RENDER_WORLD
-  );
-  TilesetInfo { handle: images.add(img), layer_range }
+  // Layers are stored one after another (a vertical strip).
+  TilesetInfo { image: Image::rgba(s, s * n, data), layer_range }
 }
 
 pub struct SpriteDef {
@@ -458,18 +372,7 @@ impl SpriteDef {
     SpriteDef { width, height, pixels }
   }
 
-  pub fn to_image(&self, images: &mut Assets<Image>) -> Handle<Image> {
-    let data: Vec<u8> = self.pixels.iter().flat_map(|p| p.iter().copied()).collect();
-    images.add(Image::new(
-      Extent3d {
-        width: self.width as u32,
-        height: self.height as u32,
-        depth_or_array_layers: 1
-      },
-      TextureDimension::D2,
-      data,
-      TextureFormat::Rgba8UnormSrgb,
-      RenderAssetUsages::RENDER_WORLD
-    ))
+  pub fn to_image(&self) -> Image {
+    Image::rgba(self.width as u32, self.height as u32, self.pixels.iter().flat_map(|p| p.iter().copied()).collect())
   }
 }

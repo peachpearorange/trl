@@ -1,5 +1,3 @@
-use crate::engine::prelude::*;
-
 /// Role a crew member serves on the ship.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CrewRole {
@@ -10,8 +8,8 @@ pub enum CrewRole {
 }
 
 /// Marks an NPC as a crew member aboard a ship.
-#[derive(Component, Debug)]
+#[derive(Debug)]
 pub struct CrewMember {
   pub role: CrewRole,
-  pub ship_id: Entity
+  pub ship_id: crate::entities::Id
 }

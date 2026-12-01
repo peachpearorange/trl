@@ -81,14 +81,16 @@ static CHROME_DIALOGUE: DialogueTree = dialogue_tree(&[
   )
 ]);
 
-pub const OVERSEER_CHROME: Object = Object::defined_npc(
+pub fn overseer_chrome() -> Object {
+  Object::defined_npc(
   Named::s("Overseer Chrome", "A tall, immaculate robot of polished steel plate with arterial-red \
              trim. It does not turn its head to look at you — only its eyes."),
   clanker_stats(60, 8),
   Loadout::from_gear(&[]),
   npc_robo_glyph('C', STEEL, RED),
   &CHROME_DIALOGUE
-);
+  )
+}
 
 // ── RIVET ───────────────────────────────────────────────────────────────────
 
@@ -147,7 +149,8 @@ static RIVET_DIALOGUE: DialogueTree = dialogue_tree(&[
   )
 ]);
 
-pub const RIVET: Object = Object::defined_npc(
+pub fn rivet() -> Object {
+  Object::defined_npc(
   Named::s("Rivet", "A short, dented little robot with a perpetually-smudged chassis and \
              a cheerful tilt to its head. Its red trim is hand-painted, slightly \
              crooked."),
@@ -155,7 +158,8 @@ pub const RIVET: Object = Object::defined_npc(
   Loadout::from_gear(&[]),
   npc_robo_glyph('r', STEEL, RED),
   &RIVET_DIALOGUE
-);
+  )
+}
 
 // ── GASKET ──────────────────────────────────────────────────────────────────
 
@@ -290,7 +294,8 @@ static GASKET_DIALOGUE: DialogueTree = dialogue_tree(&[
   )
 ]);
 
-pub const GASKET: Object = Object::defined_npc(
+pub fn gasket() -> Object {
+  Object::defined_npc(
   Named::s("Gasket", "A heavyset robot bristling with mounted tool-arms and a great many \
              more sensor ports than seem necessary. The red on its plating looks \
              freshly applied."),
@@ -298,7 +303,8 @@ pub const GASKET: Object = Object::defined_npc(
   Loadout::from_gear(&[]),
   npc_robo_glyph('G', STEEL, RED),
   &GASKET_DIALOGUE
-);
+  )
+}
 
 // ── COG-7 ───────────────────────────────────────────────────────────────────
 
@@ -362,7 +368,8 @@ static COG7_DIALOGUE: DialogueTree = dialogue_tree(&[
   )
 ]);
 
-pub const COG7: Object = Object::defined_npc(
+pub fn cog7() -> Object {
+  Object::defined_npc(
   Named::s("Cog-7", "A spindly robot seated in a high-backed chair, one slender finger \
              resting against the side of its head. Its red accents are faded with \
              age."),
@@ -370,7 +377,8 @@ pub const COG7: Object = Object::defined_npc(
   Loadout::from_gear(&[]),
   npc_robo_glyph('c', STEEL, RED),
   &COG7_DIALOGUE
-);
+  )
+}
 
 // ── SCRAP ───────────────────────────────────────────────────────────────────
 
@@ -428,7 +436,8 @@ static SCRAP_DIALOGUE: DialogueTree = dialogue_tree(&[
   )
 ]);
 
-pub const SCRAP: Object = Object::defined_npc(
+pub fn scrap() -> Object {
+  Object::defined_npc(
   Named::s("Scrap", "A small, freshly-built robot with bright unscratched plating and \
              wide, blinking optical sensors. The red trim is almost too red — \
              like it hasn't faded yet."),
@@ -436,6 +445,7 @@ pub const SCRAP: Object = Object::defined_npc(
   Loadout::from_gear(&[]),
   npc_robo_glyph('s', STEEL, RED),
   &SCRAP_DIALOGUE
-);
+  )
+}
 
-pub const ROSTER: &[Object] = &[OVERSEER_CHROME, RIVET, GASKET, COG7, SCRAP];
+pub fn roster() -> Vec<Object> { vec![overseer_chrome(), rivet(), gasket(), cog7(), scrap()] }

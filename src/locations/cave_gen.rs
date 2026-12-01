@@ -667,11 +667,11 @@ mod tests {
     let mut loot: Vec<Vec<(i32, i32)>> = vec![Vec::new(); loc.levels.len()];
     let mut creatures = 0;
     for &(x, y, z, ref obj) in &loc.spawn_objects {
-      if Has::<Elevator>::get(obj).is_some() {
+      if matches!(obj.kind, Kind::Elevator(_)) {
         elevators[z].push((x, y))
-      } else if Has::<LootChest>::get(obj).is_some() {
+      } else if matches!(obj.kind, Kind::Chest(_)) {
         loot[z].push((x, y))
-      } else if Has::<Enemy>::get(obj).is_some() {
+      } else if obj.creature().is_some_and(|c| c.is_enemy()) {
         creatures += 1
       }
     }

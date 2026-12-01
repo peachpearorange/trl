@@ -25,7 +25,7 @@ pub fn all() -> Vec<(LocationId, Location)> {
           .with_size(36)
           .with_seed(0x9876_FEDC)
       );
-      scatter_npcs(&mut loc, npcs::bad_clankers::ROSTER, 0xC1A_C1A);
+      scatter_npcs(&mut loc, &npcs::bad_clankers::roster(), 0xC1A_C1A);
       loc
     }),
     (

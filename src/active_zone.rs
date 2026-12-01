@@ -1,11 +1,10 @@
 use {crate::{galaxy::Location,
              level::Level,
-             ship::{AIRLOCK_X, AIRLOCK_Y}},
-     crate::engine::prelude::*};
+             ship::{AIRLOCK_X, AIRLOCK_Y}}};
 
 /// The currently rendered tile grid. Holds the merged tiles of the ship
 /// and (when docked) the destination location.
-#[derive(Clone, Debug, Resource)]
+#[derive(Clone, Debug)]
 pub struct ActiveZone {
   pub levels: Vec<Level>,
   pub width: usize,

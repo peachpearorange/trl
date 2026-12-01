@@ -1,7 +1,6 @@
-use {crate::level::Level, crate::engine::prelude::*};
+use crate::level::Level;
 
 /// Marker: entity is protected from vacuum damage.
-#[derive(Component)]
 pub struct EVASuit;
 
 /// Apply 1 vacuum damage per sim tick to entities on tiles without atmosphere.

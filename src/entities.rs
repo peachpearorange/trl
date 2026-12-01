@@ -850,8 +850,8 @@ impl Object {
     Object::new(Named::s(name, flavor), Glyph::recolor_sprite(path, ch, p, s), Kind::Prop).solid(solid)
   }
 
-  fn enemy(race: CreatureKind, name: Named, stats: Stats, glyph: Glyph, gear: &'static [GearSlot]) -> Self {
-    Self::enemy_base().race(race).named(name).stats(stats).glyph(glyph).gear(Loadout::from_gear(gear))
+  fn enemy(race: CreatureKind, name: Named, stats: Stats, glyph: Glyph, gear: Vec<GearSlot>) -> Self {
+    Self::enemy_base().race(race).named(name).stats(stats).glyph(glyph).gear(Loadout::new(gear))
   }
 }
 
@@ -894,7 +894,7 @@ impl Object {
       Named::s("Rat Soldier", "A wiry rat-person clutching a crude spear. Smells like wet fur and old iron."),
       stats(10, 3, 2.1, 1.0),
       Glyph::recolor_sprite("textures/space_qud/gunman .png", 'r', rgb!(0.72, 0.48, 0.28), rgb!(0.95, 0.78, 0.55)),
-      &[GearSlot::passive(Gear::Weapon(Item::CombatSpear)), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
+      vec![GearSlot::passive(Gear::Weapon(Item::CombatSpear)), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
     )
   }
 
@@ -904,7 +904,7 @@ impl Object {
       Named::s("Armored Rat Soldier", "A rat-person in battered leather armor, gripping a crude spear. The hide smells worse than the iron."),
       stats(10, 3, 1.9, 1.0),
       Glyph::recolor_sprite("textures/space_qud/mogussy.png", 'r', rgb!(0.55, 0.42, 0.28), rgb!(0.82, 0.68, 0.45)),
-      &[
+      vec![
         GearSlot::passive(Gear::Weapon(Item::CombatSpear)),
         GearSlot::passive(Gear::NaturalArmor { dr: 1 }),
         GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)
@@ -918,7 +918,7 @@ impl Object {
       Named::s("Robot", "A damaged security robot. Its threat-response routines are still very much active."),
       stats(15, 4, 2.0, 0.8),
       Glyph::recolor_sprite("textures/space_qud/robo.png", 'R', rgb!(0.28, 0.52, 0.58), rgb!(0.55, 0.82, 0.88)),
-      &[GearSlot::stacked(Gear::Loot(Item::GoldCoin), 4)]
+      vec![GearSlot::stacked(Gear::Loot(Item::GoldCoin), 4)]
     )
   }
 
@@ -928,7 +928,7 @@ impl Object {
       Named::s("Salvage Bot", "A repurposed salvage drone running corrupted directives. Approaches everything as scrap."),
       stats(8, 3, 2.3, 1.2),
       Glyph::recolor_sprite("textures/space_qud/wack robo.png", 'R', rgb!(0.62, 0.38, 0.18), rgb!(0.88, 0.68, 0.32)),
-      &[GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
+      vec![GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
     )
   }
 
@@ -938,7 +938,7 @@ impl Object {
       Named::s("Xel-Naran Hunter", "A fast-moving predator native to Xel-Nara IV. Moves in bursts. Closes distance before you can react."),
       stats(5, 3, 12.0, 1.5),
       Glyph::recolor_sprite("textures/space_qud/alien1.png", 'x', rgb!(0.18, 0.72, 0.22), rgb!(0.92, 0.82, 0.18)),
-      &[GearSlot::stacked(Gear::Device(Item::StealthDevice), 1), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]
+      vec![GearSlot::stacked(Gear::Device(Item::StealthDevice), 1), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]
     )
     .drift(0.3)
     .anim(walk("textures/space_qud/alien1.png", &["textures/space_qud/alien1 frame 2.png"]))
@@ -953,7 +953,7 @@ impl Object {
       ),
       stats(14, 5, 4.0, 0.9),
       Glyph::recolor_sprite("textures/space_qud/crab alien.png", 'c', rgb!(0.85, 0.25, 0.05), rgb!(1.0, 0.55, 0.0)),
-      &[
+      vec![
         GearSlot::ability(Gear::InnateGrab, 8),
         GearSlot::passive(Gear::NaturalArmor { dr: 3 }),
         GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)
@@ -971,7 +971,7 @@ impl Object {
       ),
       stats(6, 5, 10.0, 2.0),
       Glyph::recolor_sprite("textures/space_qud/mantis alien.png", 'M', rgb!(0.65, 0.90, 0.95), rgb!(0.20, 0.55, 0.70)),
-      &[GearSlot::stacked(Gear::Device(Item::StealthDevice), 1), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
+      vec![GearSlot::stacked(Gear::Device(Item::StealthDevice), 1), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)]
     )
     .drift(0.5)
     .anim(walk("textures/space_qud/mantis alien.png", &["textures/space_qud/mantis alien frame 2.png"]))
@@ -986,7 +986,7 @@ impl Object {
       ),
       stats(10, 4, 3.5, 0.8),
       Glyph::recolor_sprite("textures/space_qud/crab alien.png", 'c', rgb!(0.55, 0.18, 0.72), rgb!(0.92, 0.72, 0.18)),
-      &[
+      vec![
         GearSlot::ability(Gear::InnateGrab, 8),
         GearSlot::passive(Gear::NaturalArmor { dr: 1 }),
         GearSlot::stacked(Gear::Loot(Item::GoldCoin), 2)
@@ -1001,7 +1001,7 @@ impl Object {
       Named::s("Mycelid", "An ambulatory fungal mass. Moves with unsettling purpose. Its gills swell with spores."),
       stats(6, 2, 2.0, 0.6),
       Glyph::recolor_sprite("textures/space_qud/mushroom.png", 'm', rgb!(0.42, 0.28, 0.18), rgb!(0.82, 0.72, 0.55)),
-      &[GearSlot::ability(Gear::InnateSporeEmit, 40), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]
+      vec![GearSlot::ability(Gear::InnateSporeEmit, 40), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]
     )
   }
 
@@ -1011,7 +1011,7 @@ impl Object {
       Named::s("Grenadier", "A wiry soldier bristling with grenades. Keeps its distance."),
       stats(8, 2, 2.0, 0.8),
       Glyph::recolor_sprite("textures/space_qud/gunman .png", 'g', rgb!(0.22, 0.48, 0.22), rgb!(0.60, 0.78, 0.42)),
-      &[GearSlot::ability(Gear::InnateGrenadeThrow { min_range: 3 }, 25), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)]
+      vec![GearSlot::ability(Gear::InnateGrenadeThrow { min_range: 3 }, 25), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)]
     )
   }
 
@@ -1021,7 +1021,7 @@ impl Object {
       Named::s("Gunman", "A sharp-eyed mercenary with a revolver. Shoots first."),
       stats(8, 3, 2.0, 1.0),
       Glyph::recolor_sprite("textures/space_qud/gunman .png", 'g', rgb!(0.42, 0.52, 0.68), rgb!(0.72, 0.82, 0.92)),
-      &[GearSlot::ability(Gear::InnateGun { damage: 4 }, 15), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 4)]
+      vec![GearSlot::ability(Gear::InnateGun { damage: 4 }, 15), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 4)]
     )
   }
 
@@ -1031,7 +1031,7 @@ impl Object {
       Named::s("Guard Dog", "A battered patrol drone on four legs. Its mounted gun tracks movement."),
       stats(10, 2, 3.0, 1.0),
       Glyph::recolor_sprite("textures/space_qud/robot dog with gun.png", 'd', rgb!(0.42, 0.44, 0.48), rgb!(0.85, 0.75, 0.15)),
-      &[GearSlot::ability(Gear::InnateGun { damage: 3 }, 12), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)]
+      vec![GearSlot::ability(Gear::InnateGun { damage: 3 }, 12), GearSlot::stacked(Gear::Loot(Item::GoldCoin), 3)]
     )
   }
 
@@ -1041,7 +1041,7 @@ impl Object {
       Named::s("Turret", "A ceiling-mounted autoturret. It can't move, but its tracking is relentless."),
       stats(12, 1, 0.0, 1.0),
       Glyph::recolor_sprite("textures/space_qud/turret1.png", 't', rgb!(0.5, 0.5, 0.5), rgb!(0.8, 0.2, 0.2)),
-      &[GearSlot::ability(Gear::InnateGun { damage: 5 }, 10)]
+      vec![GearSlot::ability(Gear::InnateGun { damage: 5 }, 10)]
     )
   }
 
@@ -1055,7 +1055,7 @@ impl Object {
       .stats(stats(7, 2, 1.5, 1.0))
       .glyph(Glyph::recolor_sprite("textures/space_qud/sheep.png", 's', rgb!(0.90, 0.82, 0.72), rgb!(1.0, 0.0, 0.0)))
       .polychromatic(12)
-      .gear(Loadout::from_gear(&[GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]))
+      .gear(Loadout::new(vec![GearSlot::stacked(Gear::Loot(Item::GoldCoin), 1)]))
   }
 
   // ---- clouds ----

@@ -83,7 +83,6 @@ pub enum Fx {
   Pulse(Vec2, Vec2),
   Plasma(Vec<(i32, i32)>),
   Scatter(Vec<Vec<(i32, i32)>>),
-  Splash((i32, i32), [f32; 3], [f32; 3]),
   /// A bullet's visual should head toward `to` (tile space); `done` = impact there.
   Bullet { id: u64, to: Vec2, done: bool }
 }
@@ -130,7 +129,9 @@ pub struct World {
   pub fx: Vec<Fx>,
   pub bed_save: Option<SaveData>,
   /// Render frame counter (for animation start times).
-  pub frame: u64
+  pub frame: u64,
+  /// Bumped whenever the active zone is replaced.
+  pub zone_gen: u32
 }
 
 impl World {
@@ -157,7 +158,8 @@ impl World {
       next_bullet: 0,
       fx: Vec::new(),
       bed_save: None,
-      frame: 0
+      frame: 0,
+      zone_gen: 0
     };
     w.materialize();
     let (dox, doy) = w.zone.dest_origin.unwrap_or(w.zone.ship_origin);
@@ -436,6 +438,7 @@ impl World {
     let (osx, osy) = old_zone.ship_origin;
     let rel = ((px - osx).clamp(0, ship::SHIP_WIDTH as i32 - 1), (py - osy).clamp(0, ship::SHIP_HEIGHT as i32 - 1));
     self.fov = FovGrid::new();
+    self.zone_gen += 1;
     let (zone, active) = (&self.zone, self.worlds);
     for (_, o) in self.objects.iter_mut() {
       let (new_pos, shift) = match o.pos {

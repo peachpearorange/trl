@@ -812,16 +812,16 @@ mod tests {
     let mut crab_aliens = 0;
     let mut robot_dogs = 0;
     for (_, _, _, obj) in &loc.spawn_objects {
-      if Has::<Tree>::get(obj).is_some() {
+      if matches!(obj.kind, Kind::Tree) {
         trees += 1;
-      } else if Has::<LootChest>::get(obj).is_some() {
+      } else if matches!(obj.kind, Kind::Chest(_)) {
         chests += 1;
-      } else if Has::<Elevator>::get(obj).is_some() {
+      } else if matches!(obj.kind, Kind::Elevator(_)) {
         cave_entrances += 1;
-      } else if Has::<Enemy>::get(obj).is_some() {
+      } else if obj.creature().is_some_and(|c| c.is_enemy()) {
         creatures += 1;
         // Use the creature's display name to bucket the kind.
-        if let Some(named) = Has::<Named>::get(obj) {
+        if let Some(named) = Some(&obj.name) {
           match named.name.as_ref() {
             "Rat Soldier" => rat_soldiers += 1,
             "Armored Rat Soldier" => armored_rats += 1,
@@ -887,9 +887,9 @@ mod tests {
       if dist > 30 {
         continue;
       }
-      if Has::<Tree>::get(obj).is_some() {
+      if matches!(obj.kind, Kind::Tree) {
         near_trees += 1;
-      } else if Has::<Enemy>::get(obj).is_some() {
+      } else if obj.creature().is_some_and(|c| c.is_enemy()) {
         near_creatures += 1;
       }
     }
@@ -904,7 +904,7 @@ mod tests {
     let mut grass_in_band = [0usize; 30];
     let mut ground_in_band = [0usize; 30];
     for (lx, ly, _, obj) in &loc.spawn_objects {
-      if Has::<Tree>::get(obj).is_some() {
+      if matches!(obj.kind, Kind::Tree) {
         let band = ((*lx).clamp(0, 299) / 10) as usize;
         if band < 30 {
           trees_in_band[band] += 1;

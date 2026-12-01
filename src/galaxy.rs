@@ -1,7 +1,6 @@
 use {crate::{entities::Object,
              level::{Level, LocationType, Tile},
              prefabs::Prefab},
-     crate::engine::prelude::*,
      std::collections::HashMap};
 
 /// Unique identifier for a Location in the Galaxy.
@@ -65,7 +64,7 @@ impl Location {
 }
 
 /// The sparse galaxy map. Locations are lazily generated when first visited.
-#[derive(Clone, Resource)]
+#[derive(Clone)]
 pub struct Galaxy {
   pub locations: HashMap<LocationId, Location>,
   generators: HashMap<LocationId, fn(LocationId) -> Option<Location>>,

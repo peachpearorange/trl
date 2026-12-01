@@ -1,5 +1,4 @@
-use {crate::{galaxy::LocationId, level::LocationType, prefabs::Prefab},
-     crate::engine::prelude::*};
+use {crate::{galaxy::LocationId, level::LocationType, prefabs::Prefab}};
 
 pub const SHIP_WIDTH: usize = 32;
 pub const SHIP_HEIGHT: usize = 16;
@@ -21,7 +20,7 @@ pub const LOADOUT_X: i32 = 26;
 pub const LOADOUT_Y: i32 = 8;
 
 /// Ship state resource.
-#[derive(Clone, Debug, Resource)]
+#[derive(Clone, Debug)]
 pub struct Ship {
   pub location_id: LocationId,
   pub docked_at: Option<LocationId>,

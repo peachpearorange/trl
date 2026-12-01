@@ -484,7 +484,7 @@ fn find_village_site(loc: &Location, dock: (i32, i32)) -> (i32, i32) {
   let entrances: Vec<(i32, i32)> = loc
     .spawn_objects
     .iter()
-    .filter(|&&(_, _, z, ref o)| z == 0 && Has::<Elevator>::get(o).is_some())
+    .filter(|&&(_, _, z, ref o)| z == 0 && matches!(o.kind, Kind::Elevator(_)))
     .map(|&(x, y, _, _)| (x, y))
     .collect();
   let site_ok = |ox: i32, oy: i32, tile_ok: &dyn Fn(Tile) -> bool| {
@@ -524,7 +524,7 @@ fn build_village(loc: &mut Location, dock: (i32, i32)) -> (i32, i32) {
   loc.spawn_objects.retain(|&(x, y, z, ref o)| {
     z != 0
       || x < ox || x >= ox + VILLAGE_W || y < oy || y >= oy + VILLAGE_H
-      || Has::<Elevator>::get(o).is_some()
+      || matches!(o.kind, Kind::Elevator(_))
   });
   {
     let level = loc.level_mut(0);
@@ -1070,7 +1070,7 @@ fn place_resonance_lens(loc: &mut Location, seed: u64) {
       // Cave levels have CaveWall fill; the cellar has CaveWall too but we want
       // to pick a level with cave entrances (stairs from above).
       loc.spawn_objects.iter().any(|&(_, _, sz, ref o)| {
-        sz == z && Has::<Elevator>::get(o).is_some()
+        sz == z && matches!(o.kind, Kind::Elevator(_))
       })
     })
     .collect();
@@ -1080,7 +1080,7 @@ fn place_resonance_lens(loc: &mut Location, seed: u64) {
 
   // BFS from all stair positions on this level to find the most remote walkable cell.
   let stair_positions: Vec<(i32, i32)> = loc.spawn_objects.iter()
-    .filter(|&&(_, _, z, ref o)| z == target_z && Has::<Elevator>::get(o).is_some())
+    .filter(|&&(_, _, z, ref o)| z == target_z && matches!(o.kind, Kind::Elevator(_)))
     .map(|&(x, y, _, _)| (x, y))
     .collect();
 
@@ -1464,25 +1464,25 @@ mod tests {
     let mut surface_elevators = 0;
     let mut cellar_z = None;
     for &(x, y, z, ref obj) in &loc.spawn_objects {
-      if Has::<Tree>::get(obj).is_some() {
+      if matches!(obj.kind, Kind::Tree) {
         trees += 1;
-      } else if Has::<Enemy>::get(obj).is_some() {
+      } else if obj.creature().is_some_and(|c| c.is_enemy()) {
         creatures += 1;
-      } else if Has::<Named>::get(obj).is_some_and(|n| n.name == "Door") {
+      } else if obj.name.name == "Door" {
         doors += 1;
       }
-      if let Some(elevator) = Has::<Elevator>::get(obj) {
+      if let Kind::Elevator(elevator) = &obj.kind {
         if z == 0 {
           surface_elevators += 1;
         }
-        if Has::<Named>::get(obj).is_some_and(|n| n.name == "Cellar Stairs") {
+        if obj.name.name == "Cellar Stairs" {
           cellar_z = elevator.floors.iter().find_map(|&(fz, fx, fy)| {
             (fz != 0).then_some((fz, fx, fy))
           });
           assert_eq!((x, y), (cellar_z.unwrap().1, cellar_z.unwrap().2));
         }
       }
-      if Has::<Named>::get(obj)
+      if Some(&obj.name)
         .is_some_and(|n| matches!(n.name.as_ref(), "Old Brennick" | "Suvi" | "Harrow" | "Wren the Smith" | "Pell" | "Mother Ilsa" | "Cellar-Keeper Odd" | "Veradis"))
       {
         residents += 1;
@@ -1522,10 +1522,10 @@ mod tests {
     }
     let reachable = |x: i32, y: i32| dist[(y as usize) * SIZE + x as usize] >= 0;
     for &(x, y, z, ref obj) in &loc.spawn_objects {
-      if z == cz && Has::<LootChest>::get(obj).is_some() {
+      if z == cz && matches!(obj.kind, Kind::Chest(_)) {
         assert!(reachable(x, y), "cellar loot at ({x},{y}) unreachable from stairs");
       }
-      if z == cz && Has::<Elevator>::get(obj).is_some() {
+      if z == cz && matches!(obj.kind, Kind::Elevator(_)) {
         assert!(reachable(x, y), "cellar exit at ({x},{y}) unreachable from stairs");
       }
     }
