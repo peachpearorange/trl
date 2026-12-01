@@ -1871,16 +1871,11 @@ dependencies = [
  "raw-window-handle",
  "rust-embed",
  "serde",
- "trl_macros",
  "wasm-bindgen",
  "web-sys",
  "wfc",
  "winit",
 ]
-
-[[package]]
-name = "trl_macros"
-version = "0.1.0"
 
 [[package]]
 name = "ttf-parser"

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use {crate::{entities::{Glyph, Named, Object, Stats},
              level::{Item, Level, Tile},
              npcs},
-     crate::engine::prelude::{Color, Commands}};
+     crate::engine::prelude::Color};
 
 pub trait AssocMarker {
   fn assoc_char(self) -> char;
@@ -30,15 +30,15 @@ pub struct Prefab {
 }
 
 fn resident() -> Object {
-  Object::NPC_BASE.with(Named::s("Resident", "Someone trying to keep a small place livable."))
-    .with(Stats { hp: 8, max_hp: 8, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
-    .with(Glyph::from_char('@', Color::srgb(0.7, 0.9, 1.0)))
+  Object::npc_base().named(Named::s("Resident", "Someone trying to keep a small place livable."))
+    .stats(Stats { hp: 8, max_hp: 8, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
+    .glyph(Glyph::from_char('@', Color::srgb(0.7, 0.9, 1.0)))
 }
 
 fn ship_pilot() -> Object {
-  Object::NPC_BASE.with(Named::s("Pilot", "Ticks through a short pre-flight list. Coffee stains on the console manual."))
-    .with(Stats { hp: 10, max_hp: 10, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
-    .with(Glyph::from_char('@', Color::srgb(0.55, 0.82, 0.95)))
+  Object::npc_base().named(Named::s("Pilot", "Ticks through a short pre-flight list. Coffee stains on the console manual."))
+    .stats(Stats { hp: 10, max_hp: 10, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
+    .glyph(Glyph::from_char('@', Color::srgb(0.55, 0.82, 0.95)))
 }
 
 pub fn prefab(layout: impl Into<String>) -> Prefab { Prefab::new(layout) }
@@ -126,44 +126,17 @@ impl Prefab {
     });
   }
 
-  /// Spawn assoc objects at world coords `(ox + x, oy + y, z)`.
-  pub fn stamp_entities(&self, commands: &mut Commands, ox: i32, oy: i32, z: usize) {
-    self.stamp_entities_w(commands, ox, oy, z, 0);
-  }
-
-  pub fn stamp_entities_w(
-    &self, commands: &mut Commands, ox: i32, oy: i32, z: usize, w: i32
-  ) {
-    self.stamp_entities_excluding_w(commands, ox, oy, z, w, &std::collections::HashSet::new());
-  }
-
-  pub fn stamp_entities_excluding(
-    &self, commands: &mut Commands, ox: i32, oy: i32, z: usize,
-    exclude: &std::collections::HashSet<(i32, i32)>
-  ) {
-    self.stamp_entities_excluding_w(commands, ox, oy, z, 0, exclude);
-  }
-
-  /// Spawn assoc objects, skipping any world position in `exclude`. Tags each
-  /// spawned entity with world id `w`.
-  pub fn stamp_entities_excluding_w(
-    &self,
-    commands: &mut Commands,
-    ox: i32,
-    oy: i32,
-    z: usize,
-    w: i32,
-    exclude: &std::collections::HashSet<(i32, i32)>
-  ) {
+  /// Assoc objects placed at world coords `(ox + x, oy + y, z)` in world `w`,
+  /// skipping positions in `exclude`.
+  pub fn objects(&self, ox: i32, oy: i32, z: usize, w: i32, exclude: &std::collections::HashSet<(i32, i32)>) -> Vec<Object> {
+    let mut out = Vec::new();
     self.visit_cells(|lx, ly, _tile, templates| {
-      let wx = ox + lx;
-      let wy = oy + ly;
+      let (wx, wy) = (ox + lx, oy + ly);
       if !exclude.contains(&(wx, wy)) {
-        for template in templates {
-          template.clone().spawn_at_w(commands, wx, wy, z, w);
-        }
+        out.extend(templates.iter().map(|t| t.clone().at_pos(wx, wy, z, w)));
       }
     });
+    out
   }
 
   /// World positions `(ox+x, oy+y)` where this prefab has a non-whitespace tile.
@@ -214,7 +187,7 @@ impl Prefab {
     )
     .assoc('w', (Tile::StationWall, []))
     .assoc('f', (Tile::StationFloor, []))
-    .assoc('d', (Tile::StationFloor, [Object::DOOR]))
+    .assoc('d', (Tile::StationFloor, [Object::door()]))
     .assoc('n', (Tile::StationFloor, [resident()]))
   }
 
@@ -233,8 +206,8 @@ impl Prefab {
     .assoc('b', (Tile::Bulkhead, []))
     .assoc('w', (Tile::Window, []))
     .assoc('.', (Tile::DeckPlate, []))
-    .assoc('c', (Tile::DeckPlate, [Object::FLIGHT_CONSOLE]))
-    .assoc('a', (Tile::DeckPlate, [Object::AIRLOCK_DOOR]))
+    .assoc('c', (Tile::DeckPlate, [Object::flight_console()]))
+    .assoc('a', (Tile::DeckPlate, [Object::airlock_door()]))
     .assoc('p', (Tile::DeckPlate, [ship_pilot()]))
   }
 
@@ -261,17 +234,17 @@ impl Prefab {
     .assoc('.', (Tile::DeckPlate, []))
     .assoc(',', (Tile::WoodTile, []))
     .assoc('W', (Tile::Window, []))
-    .assoc('a', (Tile::DeckPlate, [Object::AIRLOCK_DOOR]))
-    .assoc('l', (Tile::WoodTile, [Object::AIRLOCK_DOOR]))
+    .assoc('a', (Tile::DeckPlate, [Object::airlock_door()]))
+    .assoc('l', (Tile::WoodTile, [Object::airlock_door()]))
     .assoc('=', (Tile::Conduit, []))
-    .assoc('C', (Tile::DeckPlate, [Object::FLIGHT_CONSOLE]))
-    .assoc('Q', (Tile::DeckPlate, [Object::LOADOUT_CONSOLE]))
-    .assoc('k', (Tile::DeckPlate, [Object::SPACE_CAT]))
-    .assoc('p', (Tile::DeckPlate, [Object::POLYCHROMATIC_SHEEP]))
-    .assoc('B', (Tile::WoodTile, [Object::BED]))
-    .assoc('T', (Tile::DeckPlate, [Object::TABLE]))
-    .assoc('c', (Tile::DeckPlate, [Object::CHAIR]))
-    .assoc('L', (Tile::WoodTile, [Object::LOCKER]))
+    .assoc('C', (Tile::DeckPlate, [Object::flight_console()]))
+    .assoc('Q', (Tile::DeckPlate, [Object::loadout_console()]))
+    .assoc('k', (Tile::DeckPlate, [Object::space_cat()]))
+    .assoc('p', (Tile::DeckPlate, [Object::polychromatic_sheep()]))
+    .assoc('B', (Tile::WoodTile, [Object::bed()]))
+    .assoc('T', (Tile::DeckPlate, [Object::table()]))
+    .assoc('c', (Tile::DeckPlate, [Object::chair()]))
+    .assoc('L', (Tile::WoodTile, [Object::locker()]))
     .assoc(
       'X',
       (Tile::DeckPlate, [Object::supply_cache(&[
@@ -296,7 +269,7 @@ impl Prefab {
       ])
     )
     .assoc('d', (Tile::DeckPlate, [npcs::guard::guard()]))
-    .assoc('t', (Tile::Blank, [Object::THRUSTER]))
+    .assoc('t', (Tile::Blank, [Object::thruster()]))
   }
 }
 
@@ -305,9 +278,9 @@ mod tests {
   use {super::*,
        crate::level::{Level, Tile}};
 
-  fn chest() -> Object { Object::LOOT_CHEST }
+  fn chest() -> Object { Object::loot_chest() }
 
-  fn enemy() -> Object { Object::RAT_SOLDIER }
+  fn enemy() -> Object { Object::rat_soldier() }
 
   #[test]
   fn builds_multiple_objects_at_same_cell() {
@@ -381,7 +354,7 @@ aa
 
   #[test]
   fn accepts_object_templates() {
-    let p = prefab("c").assoc('c', (Tile::DeckPlate, [Object::LOOT_CHEST]));
+    let p = prefab("c").assoc('c', (Tile::DeckPlate, [Object::loot_chest()]));
     let mut n = 0usize;
     p.for_each_assoc_object(|_, _, _| {
       n += 1;

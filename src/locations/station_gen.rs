@@ -297,7 +297,7 @@ pub fn generate(params: &StationParams) -> Location {
 
   // Spawn airlock Objects at door positions collected above.
   for (dx, dy, z) in door_positions {
-    loc.spawn_objects.push((dx, dy, z, Object::AIRLOCK_DOOR));
+    loc.spawn_objects.push((dx, dy, z, Object::airlock_door()));
   }
 
   // Build the full floor routing table: (deck_index, local_x, local_y) for every deck.
@@ -313,7 +313,7 @@ pub fn generate(params: &StationParams) -> Location {
       sx as i32,
       sy as i32,
       z,
-      Object::elevator(z, floors.clone())
+      Object::elevator_obj(z, floors.clone())
     ));
   }
 

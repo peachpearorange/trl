@@ -103,14 +103,14 @@ impl CaveTheme {
   fn creatures(self) -> &'static [(u32, fn() -> Object)] {
     match self {
       Self::Rocky => &[
-        (3, || Object::ALIEN_RUNNER),
-        (3, || Object::CRAB_ALIEN),
-        (2, || Object::RAT_SOLDIER)
+        (3, || Object::alien_runner()),
+        (3, || Object::crab_alien()),
+        (2, || Object::rat_soldier())
       ],
-      Self::Fungal => &[(5, || Object::MUSHROOM_CREATURE), (2, || Object::CRAB_ALIEN), (2, || Object::POLYCHROMATIC_SHEEP)],
-      Self::Flooded => &[(4, || Object::CRAB_ALIEN), (2, || Object::ALIEN_RUNNER)],
-      Self::Crystal => &[(4, || Object::MANTIS_ALIEN), (2, || Object::ALIEN_RUNNER)],
-      Self::Molten => &[(1, || Object::LAVA_CRAB)]
+      Self::Fungal => &[(5, || Object::mushroom_creature()), (2, || Object::crab_alien()), (2, || Object::polychromatic_sheep())],
+      Self::Flooded => &[(4, || Object::crab_alien()), (2, || Object::alien_runner())],
+      Self::Crystal => &[(4, || Object::mantis_alien()), (2, || Object::alien_runner())],
+      Self::Molten => &[(1, || Object::lava_crab())]
     }
   }
 
@@ -498,7 +498,7 @@ fn build_level(
           CaveTheme::Rocky | CaveTheme::Molten
             if wall_dist[(y * size + x) as usize] >= 2 && rng.gen_bool(0.006) =>
           {
-            spawns.push((x, y, Object::BOULDER))
+            spawns.push((x, y, Object::boulder()))
           }
           _ => {}
         }
@@ -565,7 +565,7 @@ fn populate(
     let object = if i == 0 && depth >= 2 {
       Object::supply_cache(if depth >= 3 { CACHE_DEEP } else { CACHE_MID })
     } else {
-      Object::LOOT_CHEST
+      Object::loot_chest()
     };
     spawns.push((x, y, object))
   }

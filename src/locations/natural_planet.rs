@@ -568,21 +568,21 @@ fn seed_starting_zone(
 fn pick_creature_for_biome(tile: Tile, rng: &mut SmallRng) -> Object {
   let (options, weights): (Vec<Object>, Vec<u32>) = match tile {
     Tile::TallGrass => (
-      vec![Object::MUSHROOM_CREATURE, Object::ALIEN_RUNNER, Object::MANTIS_ALIEN, Object::POLYCHROMATIC_SHEEP],
+      vec![Object::mushroom_creature(), Object::alien_runner(), Object::mantis_alien(), Object::polychromatic_sheep()],
       vec![35, 30, 20, 15]
     ),
     Tile::Grass => (
       vec![
-        Object::ALIEN_RUNNER,
-        Object::MANTIS_ALIEN,
-        Object::RAT_SOLDIER,
-        Object::ROBOT_DOG,
-        Object::ARMORED_RAT_SOLDIER
+        Object::alien_runner(),
+        Object::mantis_alien(),
+        Object::rat_soldier(),
+        Object::robot_dog(),
+        Object::armored_rat_soldier()
       ],
       vec![25, 20, 20, 20, 15]
     ),
-    Tile::Sand => (vec![Object::CRAB_ALIEN, Object::MANTIS_ALIEN], vec![60, 40]),
-    _ => (vec![Object::RAT_SOLDIER], vec![1])
+    Tile::Sand => (vec![Object::crab_alien(), Object::mantis_alien()], vec![60, 40]),
+    _ => (vec![Object::rat_soldier()], vec![1])
   };
   pick_weighted(&options, &weights, rng)
 }

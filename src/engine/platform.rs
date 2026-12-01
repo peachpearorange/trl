@@ -1,18 +1,16 @@
 //! Window, GL context and event loop: browser canvas on wasm, winit + glutin natively.
 
-use super::{app::App,
-            ecs::World,
-            input::{AccumulatedMouseScroll, ButtonInput, ButtonState, Key, KeyCode, KeyboardInput, MouseButton},
+use super::{App, Cx,
+            gfx::Gfx,
+            gl::GlBackend,
+            input::{Input, KeyCode, MouseButton},
             math::Vec2,
-            message::Messages,
-            render::gl::GlBackend,
-            time::Time,
-            window::{AppExit, Window, WindowResized}};
+            ui::Ui};
 
 #[derive(Clone, Debug)]
 pub(crate) enum PlatformEvent {
-  KeyDown { code: KeyCode, key: Key, text: Option<String>, repeat: bool },
-  KeyUp { code: KeyCode, key: Key },
+  KeyDown { code: KeyCode, text: Option<String> },
+  KeyUp { code: KeyCode },
   MouseMove(Vec2),
   MouseDown(MouseButton),
   MouseUp(MouseButton),
@@ -22,93 +20,101 @@ pub(crate) enum PlatformEvent {
   Blur
 }
 
-fn window_entity(world: &World) -> Option<super::ecs::Entity> { world.entities_with::<Window>().first().copied() }
-
-/// Feed platform events into the world, advance time, run one app update.
-/// Returns true if the app requested exit.
-pub(crate) fn step(app: &mut App, events: Vec<PlatformEvent>, dt: f64) -> bool {
-  let world = &mut app.world;
-  world.resource_mut::<ButtonInput<KeyCode>>().clear();
-  world.resource_mut::<ButtonInput<MouseButton>>().clear();
-  world.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::ZERO;
-  let win_e = window_entity(world);
-  for ev in events {
-    match ev {
-      PlatformEvent::KeyDown { code, key, text, repeat } => {
-        world.resource_mut::<ButtonInput<KeyCode>>().press(code);
-        world.resource_mut::<Messages<KeyboardInput>>().write(KeyboardInput {
-          key_code: code,
-          logical_key: key,
-          state: ButtonState::Pressed,
-          text,
-          repeat
-        });
-      }
-      PlatformEvent::KeyUp { code, key } => {
-        world.resource_mut::<ButtonInput<KeyCode>>().release(code);
-        world.resource_mut::<Messages<KeyboardInput>>().write(KeyboardInput {
-          key_code: code,
-          logical_key: key,
-          state: ButtonState::Released,
-          text: None,
-          repeat: false
-        });
-      }
-      PlatformEvent::MouseMove(p) => {
-        if let Some(e) = win_e
-          && let Some(w) = world.get_mut_untracked::<Window>(e)
-        {
-          w.cursor = Some(p);
-        }
-      }
-      PlatformEvent::CursorLeft => {
-        if let Some(e) = win_e
-          && let Some(w) = world.get_mut_untracked::<Window>(e)
-        {
-          w.cursor = None;
-        }
-      }
-      PlatformEvent::MouseDown(b) => world.resource_mut::<ButtonInput<MouseButton>>().press(b),
-      PlatformEvent::MouseUp(b) => world.resource_mut::<ButtonInput<MouseButton>>().release(b),
-      PlatformEvent::Wheel(d) => world.resource_mut::<AccumulatedMouseScroll>().delta += d,
-      PlatformEvent::Resize { pw, ph, scale } => {
-        if let Some(e) = win_e
-          && let Some(mut w) = world.get_mut::<Window>(e)
-        {
-          w.resolution.set_physical(pw, ph, scale);
-          let (lw, lh) = (w.width(), w.height());
-          world.resource_mut::<Messages<WindowResized>>().write(WindowResized { width: lw, height: lh });
-        }
-      }
-      PlatformEvent::Blur => {
-        world.resource_mut::<ButtonInput<KeyCode>>().release_all();
-        world.resource_mut::<ButtonInput<MouseButton>>().release_all();
-      }
-    }
-  }
-  world.resource_mut::<Time>().advance(std::time::Duration::from_secs_f64(dt.max(0.0)));
-  app.update();
-  let mut exit = false;
-  let msgs = app.world.resource::<Messages<AppExit>>();
-  if msgs.iter_since(0).next().is_some() {
-    exit = true;
-  }
-  exit
+struct Host<A: App> {
+  app: A,
+  cx: Cx,
+  pw: u32,
+  ph: u32
 }
 
-pub(crate) fn render(app: &mut App, gl: &mut GlBackend) { gl.render(&mut app.world); }
+impl<A: App> Host<A> {
+  fn new(app: A) -> Self {
+    let cx = Cx {
+      input: Input::default(),
+      dt: 0.0,
+      time: 0.0,
+      frame: 0,
+      size: Vec2::new(1200.0, 800.0),
+      scale: 1.0,
+      gfx: Gfx::default(),
+      ui: Ui::default(),
+      quit: false
+    };
+    Host { app, cx, pw: 1200, ph: 800 }
+  }
+
+  /// Apply events, run one app frame, render. Returns true if the app wants to quit.
+  fn step(&mut self, events: Vec<PlatformEvent>, dt: f64, gl: &mut GlBackend) -> bool {
+    let cx = &mut self.cx;
+    for ev in events {
+      match ev {
+        PlatformEvent::KeyDown { code, text } => {
+          cx.input.keys.press(code);
+          cx.input.key_events.push(code);
+          if let Some(t) = text {
+            cx.input.text.push_str(&t);
+          }
+        }
+        PlatformEvent::KeyUp { code } => cx.input.keys.release(code),
+        PlatformEvent::MouseMove(p) => cx.input.cursor = Some(p),
+        PlatformEvent::CursorLeft => cx.input.cursor = None,
+        PlatformEvent::MouseDown(b) => cx.input.mouse.press(b),
+        PlatformEvent::MouseUp(b) => cx.input.mouse.release(b),
+        PlatformEvent::Wheel(d) => cx.input.scroll += d,
+        PlatformEvent::Resize { pw, ph, scale } => {
+          (self.pw, self.ph) = (pw.max(1), ph.max(1));
+          cx.scale = scale;
+          cx.size = Vec2::new(self.pw as f32 / scale, self.ph as f32 / scale);
+        }
+        PlatformEvent::Blur => {
+          cx.input.keys.release_all();
+          cx.input.mouse.release_all();
+        }
+      }
+    }
+    cx.dt = dt.clamp(0.0, 0.25) as f32;
+    cx.time += dt.max(0.0);
+    cx.frame += 1;
+    cx.ui.begin(&cx.input);
+    self.app.frame(cx);
+    cx.ui.layout(cx.size);
+    gl.render(&mut cx.gfx, &cx.ui.out, self.pw, self.ph, cx.scale);
+    cx.input.end_frame();
+    cx.quit
+  }
+}
+
+/// Seconds since start (monotonic).
+pub fn now_secs() -> f64 {
+  #[cfg(target_arch = "wasm32")]
+  {
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now() / 1000.0)
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+  }
+}
+
+/// Milliseconds since the Unix epoch (for seeding).
+pub fn unix_millis() -> u64 {
+  #[cfg(target_arch = "wasm32")]
+  {
+    js_sys::Date::now() as u64
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Web
 // ---------------------------------------------------------------------------
 
-#[cfg(all(target_arch = "wasm32", feature = "dev"))]
-thread_local! {
-  static PROF: std::cell::RefCell<(f64, f64, u32)> = const { std::cell::RefCell::new((0.0, 0.0, 0)) };
-}
-
 #[cfg(target_arch = "wasm32")]
-pub fn run(app: App) {
+pub fn run(app: impl App) {
   use {std::{cell::RefCell, rc::Rc},
        wasm_bindgen::{JsCast, closure::Closure}};
   std::panic::set_hook(Box::new(|info| {
@@ -136,14 +142,8 @@ pub fn run(app: App) {
   let gl = glow::Context::from_webgl2_context(ctx);
   let renderer = Rc::new(RefCell::new(GlBackend::new(gl, true)));
   let events: Rc<RefCell<Vec<PlatformEvent>>> = Rc::new(RefCell::new(Vec::new()));
-  let app = Rc::new(RefCell::new(app));
-
-  // Title from the window component.
-  if let Some(e) = window_entity(&app.borrow().world)
-    && let Some(w) = app.borrow().world.get::<Window>(e)
-  {
-    document.set_title(&w.title);
-  }
+  document.set_title(&app.title());
+  let host = Rc::new(RefCell::new(Host::new(app)));
 
   let resize = {
     let canvas = canvas.clone();
@@ -169,37 +169,27 @@ pub fn run(app: App) {
     c.forget();
   }
 
-  let key_of = |e: &web_sys::KeyboardEvent| -> (KeyCode, Key, Option<String>) {
-    let code = KeyCode::from_code(&e.code());
+  let key_of = |e: &web_sys::KeyboardEvent| -> (KeyCode, Option<String>) {
     let k = e.key();
-    let key = match k.as_str() {
-      "Enter" => Key::Enter,
-      "Escape" => Key::Escape,
-      "Backspace" => Key::Backspace,
-      "Tab" => Key::Tab,
-      " " => Key::Space,
-      s if s.chars().count() == 1 => Key::Character(s.to_string()),
-      s => Key::Other(s.to_string())
-    };
     let text = (k.chars().count() == 1 && !e.ctrl_key() && !e.meta_key()).then(|| k.clone());
-    (code, key, text)
+    (KeyCode::from_code(&e.code()), text)
   };
   {
     let ev = events.clone();
     add::<web_sys::KeyboardEvent>(window.as_ref(), "keydown", move |e| {
-      let (code, key, text) = key_of(&e);
+      let (code, text) = key_of(&e);
       let passthrough = e.ctrl_key() || e.meta_key() || matches!(code, KeyCode::F5 | KeyCode::F11 | KeyCode::F12);
       if !passthrough {
         e.prevent_default();
       }
-      ev.borrow_mut().push(PlatformEvent::KeyDown { code, key, text, repeat: e.repeat() });
+      ev.borrow_mut().push(PlatformEvent::KeyDown { code, text });
     });
   }
   {
     let ev = events.clone();
     add::<web_sys::KeyboardEvent>(window.as_ref(), "keyup", move |e| {
-      let (code, key, _) = key_of(&e);
-      ev.borrow_mut().push(PlatformEvent::KeyUp { code, key });
+      let (code, _) = key_of(&e);
+      ev.borrow_mut().push(PlatformEvent::KeyUp { code });
     });
   }
   let button = |b: i16| match b {
@@ -270,26 +260,7 @@ pub fn run(app: App) {
     let dt = last.map_or(1.0 / 60.0, |l| (ts - l) / 1000.0);
     last = Some(ts);
     let evs = std::mem::take(&mut *events.borrow_mut());
-    {
-      let mut app = app.borrow_mut();
-      let t0 = crate::engine::time::now_secs();
-      step(&mut app, evs, dt);
-      let t1 = crate::engine::time::now_secs();
-      render(&mut app, &mut renderer.borrow_mut());
-      let t2 = crate::engine::time::now_secs();
-      let _ = (t0, t1, t2);
-      #[cfg(feature = "dev")]
-      PROF.with(|p| {
-        let mut p = p.borrow_mut();
-        p.0 += t1 - t0;
-        p.1 += t2 - t1;
-        p.2 += 1;
-        if p.2 == 120 {
-          crate::engine::log::info(&format!("frame cpu: update {:.2} ms, render {:.2} ms", p.0 / 1.2 * 10.0, p.1 / 1.2 * 10.0));
-          *p = (0.0, 0.0, 0);
-        }
-      });
-    }
+    host.borrow_mut().step(evs, dt, &mut renderer.borrow_mut());
     web_sys::window()
       .unwrap()
       .request_animation_frame(f.borrow().as_ref().unwrap().as_ref().unchecked_ref())
@@ -303,7 +274,7 @@ pub fn run(app: App) {
 // ---------------------------------------------------------------------------
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run(mut app: App) {
+pub fn run(app: impl App) {
   use {glutin::{config::ConfigTemplateBuilder,
                 context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, Version},
                 display::{GetGlDisplay, GlDisplay},
@@ -316,9 +287,8 @@ pub fn run(mut app: App) {
                event_loop::{ControlFlow, EventLoop},
                keyboard::PhysicalKey}};
 
-  let (title, w, h) = window_entity(&app.world)
-    .and_then(|e| app.world.get::<Window>(e))
-    .map_or(("trl".to_string(), 1200.0, 800.0), |w| (w.title.clone(), w.width(), w.height()));
+  let (title, w, h) = (app.title(), 1200.0, 800.0);
+  let mut host = Host::new(app);
   let event_loop = EventLoop::new().expect("event loop");
   let attrs = winit::window::Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(w, h));
   let template = ConfigTemplateBuilder::new().with_alpha_size(8);
@@ -369,21 +339,12 @@ pub fn run(mut app: App) {
             }
             _ => KeyCode::Unidentified
           };
-          let key = match &event.logical_key {
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter) => Key::Enter,
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => Key::Escape,
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) => Key::Backspace,
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) => Key::Tab,
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => Key::Space,
-            winit::keyboard::Key::Character(s) => Key::Character(s.to_string()),
-            other => Key::Other(format!("{other:?}"))
-          };
           match event.state {
             ElementState::Pressed => {
               let text = event.text.as_ref().map(|t| t.to_string()).filter(|t| !t.chars().any(char::is_control) && !modifiers_ctrl);
-              events.push(PlatformEvent::KeyDown { code, key, text, repeat: event.repeat });
+              events.push(PlatformEvent::KeyDown { code, text });
             }
-            ElementState::Released => events.push(PlatformEvent::KeyUp { code, key })
+            ElementState::Released => events.push(PlatformEvent::KeyUp { code })
           }
         }
         WindowEvent::CursorMoved { position, .. } => {
@@ -418,10 +379,9 @@ pub fn run(mut app: App) {
           let dt = (now - last).as_secs_f64();
           last = now;
           let evs = std::mem::take(&mut events);
-          if step(&mut app, evs, dt) {
+          if host.step(evs, dt, &mut renderer) {
             elwt.exit();
           }
-          render(&mut app, &mut renderer);
           let _ = surface.swap_buffers(&context);
         }
         _ => {}

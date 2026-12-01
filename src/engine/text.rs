@@ -1,6 +1,6 @@
 //! Font loading, text measurement / wrapping and a glyph atlas.
 
-use {crate::engine::{assets::load_asset_bytes,
+use {crate::engine::{image::load_asset_bytes,
                      math::Vec2},
      ab_glyph::{Font, FontVec, PxScale, ScaleFont},
      std::{collections::HashMap, sync::OnceLock}};

@@ -227,28 +227,28 @@ static MATRIARCH_GEAR: [GearSlot; 2] = [
 ];
 
 fn frostmaw() -> Object {
-  Object::ENEMY_BASE
-    .with(CreatureKind::Alien)
-    .with(Named::s("Frostmaw", "A long, gaunt thing built low to the snow — six pale legs, two rows of \
+  Object::enemy_base()
+    .race(CreatureKind::Alien)
+    .named(Named::s("Frostmaw", "A long, gaunt thing built low to the snow — six pale legs, two rows of \
                needle teeth, eyes the color of frozen sky. It smells of old blood and \
                wet wool."))
-    .with(Stats { hp: 8, max_hp: 8, attack: 3, move_speed: 3.5, attack_speed: 1.1 })
-    .with(Glyph::from_char('f', Color::srgb(0.88, 0.94, 1.0)))
-    .with(Loadout::from_gear(&FROSTMAW_GEAR))
+    .stats(Stats { hp: 8, max_hp: 8, attack: 3, move_speed: 3.5, attack_speed: 1.1 })
+    .glyph(Glyph::from_char('f', Color::srgb(0.88, 0.94, 1.0)))
+    .gear(Loadout::from_gear(&FROSTMAW_GEAR))
 }
 
 fn frostmaw_matriarch() -> Object {
-  Object::ENEMY_BASE
-    .with(CreatureKind::Alien)
-    .with(Named::s(
+  Object::enemy_base()
+    .race(CreatureKind::Alien)
+    .named(Named::s(
       FROSTMAW_MATRIARCH_NAME,
       "The big one. Twice the bulk of the others, hide thick with old scars and \
                wool fibers caught in the seams. The Brume hunters used to draw it on \
                cave walls before they stopped going out at dusk."
     ))
-    .with(Stats { hp: 28, max_hp: 28, attack: 6, move_speed: 2.6, attack_speed: 0.9 })
-    .with(Glyph::from_char('F', Color::srgb(0.74, 0.86, 1.0)))
-    .with(Loadout::from_gear(&MATRIARCH_GEAR))
+    .stats(Stats { hp: 28, max_hp: 28, attack: 6, move_speed: 2.6, attack_speed: 0.9 })
+    .glyph(Glyph::from_char('F', Color::srgb(0.74, 0.86, 1.0)))
+    .gear(Loadout::from_gear(&MATRIARCH_GEAR))
 }
 
 static VILLAGER_GEAR: [GearSlot; 2] = [
@@ -257,53 +257,53 @@ static VILLAGER_GEAR: [GearSlot; 2] = [
 ];
 
 fn villager(name: &'static str, flavor: &'static str, coat: Color) -> Object {
-  Object::NPC_BASE
-    .with(Named { name: Cow::Borrowed(name), flavor: Cow::Borrowed(flavor) })
-    .with(Stats { hp: 14, max_hp: 14, attack: 2, move_speed: 3.0, attack_speed: 1.0 })
-    .with(npc_person_glyph('@', coat, Color::srgb(0.85, 0.88, 0.92)))
-    .with(Collidable(true))
-    .with(CreatureKind::Human)
-    .with(Dialogue(&VILLAGER_DIALOGUE))
-    .with(Loadout::from_gear(&VILLAGER_GEAR))
+  Object::npc_base()
+    .named(Named { name: Cow::Borrowed(name), flavor: Cow::Borrowed(flavor) })
+    .stats(Stats { hp: 14, max_hp: 14, attack: 2, move_speed: 3.0, attack_speed: 1.0 })
+    .glyph(npc_person_glyph('@', coat, Color::srgb(0.85, 0.88, 0.92)))
+    .solid(true)
+    .race(CreatureKind::Human)
+    .dialogue(&VILLAGER_DIALOGUE)
+    .gear(Loadout::from_gear(&VILLAGER_GEAR))
 }
 
 fn lamp_post() -> Object {
-  Object::STRUCTURE
-    .with(Glyph::from_char('!', Color::srgb(1.0, 0.85, 0.45)))
-    .with(Named::s("Lamp Post", "An oil lamp on a frost-cracked pole. Someone refills it every night."))
-    .with(LightSource { radius: 7 })
+  Object::structure()
+    .glyph(Glyph::from_char('!', Color::srgb(1.0, 0.85, 0.45)))
+    .named(Named::s("Lamp Post", "An oil lamp on a frost-cracked pole. Someone refills it every night."))
+    .light(7)
 }
 
 /// Indoor stair head / outdoor hatch down to the cellar level. Both ends sit
 /// at the same (x, y), so descending feels like going straight down.
 fn cellar_down(cellar_z: usize, x: i32, y: i32, name: &'static str, flavor: &'static str) -> Object {
-  Object::STRUCTURE_PASSABLE
-    .with(Glyph::recolor_sprite(
+  Object::structure_passable()
+    .glyph(Glyph::recolor_sprite(
       "textures/space_qud/stairs.png",
       '>',
       Color::srgb(0.42, 0.34, 0.22),
       Color::srgb(0.62, 0.52, 0.34)
     ))
-    .with(Named { name: Cow::Borrowed(name), flavor: Cow::Borrowed(flavor) })
-    .with(Elevator { current_z: 0, floors: Cow::Owned(vec![(0, x, y), (cellar_z, x, y)]) })
-    .with(ShowOnCompass)
+    .named(Named { name: Cow::Borrowed(name), flavor: Cow::Borrowed(flavor) })
+    .elevator(Elevator { current_z: 0, floors: Cow::Owned(vec![(0, x, y), (cellar_z, x, y)]) })
+    .compass()
 }
 
 /// Counterpart of [`cellar_down`], placed on the cellar level.
 fn cellar_up(cellar_z: usize, x: i32, y: i32) -> Object {
-  Object::STRUCTURE_PASSABLE
-    .with(Glyph::recolor_sprite(
+  Object::structure_passable()
+    .glyph(Glyph::recolor_sprite(
       "textures/space_qud/stairs up.png",
       '<',
       Color::srgb(0.62, 0.52, 0.34),
       Color::srgb(0.42, 0.34, 0.22)
     ))
-    .with(Named::s("Stairs Up", "Lamplight and woodsmoke drift down from above."))
-    .with(Elevator {
+    .named(Named::s("Stairs Up", "Lamplight and woodsmoke drift down from above."))
+    .elevator(Elevator {
       current_z: cellar_z,
       floors: Cow::Owned(vec![(0, x, y), (cellar_z, x, y)])
     })
-    .with(ShowOnCompass)
+    .compass()
 }
 
 // House layouts. `s` marks the cellar stair tile; doors face the plaza, so
@@ -323,12 +323,12 @@ fn house_with_cellar(resident: Object) -> Prefab {
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
   .assoc('s', (Tile::WoodFloor, []))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
-  .assoc('L', (Tile::WoodFloor, [Object::LOCKER]))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('c', (Tile::WoodFloor, [Object::CHAIR]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
+  .assoc('L', (Tile::WoodFloor, [Object::locker()]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
+  .assoc('c', (Tile::WoodFloor, [Object::chair()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn house_small_south(resident: Object) -> Prefab {
@@ -342,11 +342,11 @@ fn house_small_south(resident: Object) -> Prefab {
   )
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
-  .assoc('L', (Tile::WoodFloor, [Object::LOCKER]))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
+  .assoc('L', (Tile::WoodFloor, [Object::locker()]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn house_long_south(resident: Object) -> Prefab {
@@ -361,13 +361,13 @@ fn house_long_south(resident: Object) -> Prefab {
   )
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
-  .assoc('k', (Tile::WoodFloor, [Object::CRATE_OBJ]))
-  .assoc('L', (Tile::WoodFloor, [Object::LOCKER]))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('c', (Tile::WoodFloor, [Object::CHAIR]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
+  .assoc('k', (Tile::WoodFloor, [Object::crate_obj()]))
+  .assoc('L', (Tile::WoodFloor, [Object::locker()]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
+  .assoc('c', (Tile::WoodFloor, [Object::chair()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn house_hearth_north(resident: Object) -> Prefab {
@@ -382,12 +382,12 @@ fn house_hearth_north(resident: Object) -> Prefab {
   )
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
-  .assoc('W', (Tile::WoodFloor, [Object::CRAFTING_TABLE]))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('c', (Tile::WoodFloor, [Object::CHAIR]))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
+  .assoc('W', (Tile::WoodFloor, [Object::crafting_table()]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
+  .assoc('c', (Tile::WoodFloor, [Object::chair()]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn house_small_north(resident: Object) -> Prefab {
@@ -401,11 +401,11 @@ fn house_small_north(resident: Object) -> Prefab {
   )
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('L', (Tile::WoodFloor, [Object::LOCKER]))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
+  .assoc('L', (Tile::WoodFloor, [Object::locker()]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn house_long_north(resident: Object) -> Prefab {
@@ -420,12 +420,12 @@ fn house_long_north(resident: Object) -> Prefab {
   )
   .assoc('w', (Tile::WoodWall, []))
   .assoc('f', (Tile::WoodFloor, []))
-  .assoc('B', (Tile::WoodFloor, [Object::BED]))
-  .assoc('k', (Tile::WoodFloor, [Object::CRATE_OBJ]))
-  .assoc('T', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('c', (Tile::WoodFloor, [Object::CHAIR]))
+  .assoc('B', (Tile::WoodFloor, [Object::bed()]))
+  .assoc('k', (Tile::WoodFloor, [Object::crate_obj()]))
+  .assoc('T', (Tile::WoodFloor, [Object::table()]))
+  .assoc('c', (Tile::WoodFloor, [Object::chair()]))
   .assoc('n', (Tile::WoodFloor, [resident]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 /// L-shaped trampled-ground path (vertical leg first) that only overwrites
@@ -574,14 +574,14 @@ fn build_village(loc: &mut Location, dock: (i32, i32)) -> (i32, i32) {
     (
       (ox + 18, oy + 25),
       house_small_north(
-        Object::NPC_BASE
-          .with(Named::s("Pell", "Young, restless, and sure there's something under the ice worth finding."))
-          .with(Stats { hp: 14, max_hp: 14, attack: 2, move_speed: 3.0, attack_speed: 1.0 })
-          .with(npc_person_glyph('@', Color::srgb(0.38, 0.62, 0.45), Color::srgb(0.85, 0.88, 0.92)))
-          .with(Collidable(true))
-          .with(CreatureKind::Human)
-          .with(Dialogue(&PELL_DIALOGUE))
-          .with(Loadout::from_gear(&VILLAGER_GEAR))
+        Object::npc_base()
+          .named(Named::s("Pell", "Young, restless, and sure there's something under the ice worth finding."))
+          .stats(Stats { hp: 14, max_hp: 14, attack: 2, move_speed: 3.0, attack_speed: 1.0 })
+          .glyph(npc_person_glyph('@', Color::srgb(0.38, 0.62, 0.45), Color::srgb(0.85, 0.88, 0.92)))
+          .solid(true)
+          .race(CreatureKind::Human)
+          .dialogue(&PELL_DIALOGUE)
+          .gear(Loadout::from_gear(&VILLAGER_GEAR))
       )
     ),
     (
@@ -634,7 +634,7 @@ fn build_village(loc: &mut Location, dock: (i32, i32)) -> (i32, i32) {
       }
     }
     for (sx, sy) in [(px0 + 1, py0 + 2), (px0 + 3, py0 + 3), (px0 + 4, py0 + 1)] {
-      loc.spawn_objects.push((sx, sy, 0, Object::POLYCHROMATIC_SHEEP));
+      loc.spawn_objects.push((sx, sy, 0, Object::polychromatic_sheep()));
     }
   }
 
@@ -681,12 +681,12 @@ fn build_village(loc: &mut Location, dock: (i32, i32)) -> (i32, i32) {
 
   // Landing room: a lamp and spare crates.
   loc.spawn_objects.push((stairs.0 + 4, stairs.1, cellar_z, lamp_post()));
-  loc.spawn_objects.push((stairs.0 + 4, stairs.1 + 3, cellar_z, Object::CRATE_OBJ));
+  loc.spawn_objects.push((stairs.0 + 4, stairs.1 + 3, cellar_z, Object::crate_obj()));
 
   // Storage room under the hatch: the village stores, watched over.
-  loc.spawn_objects.push((hatch.0 - 2, hatch.1 - 1, cellar_z, Object::LOCKER));
-  loc.spawn_objects.push((hatch.0 - 2, hatch.1 + 2, cellar_z, Object::LOCKER));
-  loc.spawn_objects.push((hatch.0 + 2, hatch.1 - 1, cellar_z, Object::CRATE_OBJ));
+  loc.spawn_objects.push((hatch.0 - 2, hatch.1 - 1, cellar_z, Object::locker()));
+  loc.spawn_objects.push((hatch.0 - 2, hatch.1 + 2, cellar_z, Object::locker()));
+  loc.spawn_objects.push((hatch.0 + 2, hatch.1 - 1, cellar_z, Object::crate_obj()));
   loc.spawn_objects.push((hatch.0 + 2, hatch.1 + 2, cellar_z, Object::supply_cache(CELLAR_CACHE)));
   loc.spawn_objects.push((hatch.0, hatch.1 + 2, cellar_z, lamp_post()));
   loc.spawn_objects.push((
@@ -701,7 +701,7 @@ fn build_village(loc: &mut Location, dock: (i32, i32)) -> (i32, i32) {
   ));
 
   // The half-dug room: where the digging stopped. No lamp.
-  loc.spawn_objects.push((hatch.0 + 12, hatch.1 + 2, cellar_z, Object::LOOT_CHEST));
+  loc.spawn_objects.push((hatch.0 + 12, hatch.1 + 2, cellar_z, Object::loot_chest()));
   loc.spawn_objects.push((
     hatch.0 + 10,
     hatch.1 + 4,
@@ -780,11 +780,11 @@ fn build_lair(loc: &mut Location, village: (i32, i32), dock: (i32, i32), seed: u
     center.0,
     center.1 + 1,
     0,
-    Object::STRUCTURE_PASSABLE
-      .with(Glyph::sprite("textures/space_qud/bones.png", '%', Color::srgb(0.92, 0.90, 0.82)))
-      .with(Named::s("Bone Cairn", "A heap of cracked sheep bones piled at the threshold of the den. \
+    Object::structure_passable()
+      .glyph(Glyph::sprite("textures/space_qud/bones.png", '%', Color::srgb(0.92, 0.90, 0.82)))
+      .named(Named::s("Bone Cairn", "A heap of cracked sheep bones piled at the threshold of the den. \
                  Some are still wet."))
-      .with(ShowOnCompass)
+      .compass()
   ));
 
   // A bone-littered loot chest at the back wall.
@@ -792,7 +792,7 @@ fn build_lair(loc: &mut Location, village: (i32, i32), dock: (i32, i32), seed: u
     center.0,
     center.1 - 3,
     0,
-    Object::LOOT_CHEST
+    Object::loot_chest()
   ));
 
   // A few ground items hinting at the den's diet — sheep wool, scattered.
@@ -958,16 +958,16 @@ static WIZARD_DIALOGUE: DialogueTree = dialogue_tree(&[
 ]);
 
 fn wizard_npc() -> Object {
-  Object::NPC_BASE
-    .with(Named::s("Veradis", "A gaunt figure in layered robes the color of old ice. His eyes don't \
+  Object::npc_base()
+    .named(Named::s("Veradis", "A gaunt figure in layered robes the color of old ice. His eyes don't \
                quite focus on you — they're looking at something behind you, or \
                inside you, or nowhere at all."))
-    .with(Stats { hp: 20, max_hp: 20, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
-    .with(npc_person_glyph('@', Color::srgb(0.4, 0.45, 0.75), Color::srgb(0.7, 0.72, 0.85)))
-    .with(Collidable(true))
-    .with(CreatureKind::Human)
-    .with(Dialogue(&WIZARD_DIALOGUE))
-    .with(Loadout::from_gear(&[]))
+    .stats(Stats { hp: 20, max_hp: 20, attack: 1, move_speed: 3.0, attack_speed: 1.0 })
+    .glyph(npc_person_glyph('@', Color::srgb(0.4, 0.45, 0.75), Color::srgb(0.7, 0.72, 0.85)))
+    .solid(true)
+    .race(CreatureKind::Human)
+    .dialogue(&WIZARD_DIALOGUE)
+    .gear(Loadout::from_gear(&[]))
 }
 
 fn wizard_tower() -> Prefab {
@@ -990,8 +990,8 @@ fn wizard_tower() -> Prefab {
   .assoc('w', (Tile::CaveWall, []))
   .assoc('f', (Tile::WoodFloor, []))
   .assoc('n', (Tile::WoodFloor, []))
-  .assoc('B', (Tile::WoodFloor, [Object::TABLE]))
-  .assoc('d', (Tile::WoodFloor, [Object::DOOR]))
+  .assoc('B', (Tile::WoodFloor, [Object::table()]))
+  .assoc('d', (Tile::WoodFloor, [Object::door()]))
 }
 
 fn build_wizard_tower(loc: &mut Location, village: (i32, i32), dock: (i32, i32), _seed: u64) -> (i32, i32) {
@@ -1046,15 +1046,15 @@ fn build_wizard_tower(loc: &mut Location, village: (i32, i32), dock: (i32, i32),
     center.0,
     center.1 + 5,
     0,
-    Object::STRUCTURE_PASSABLE
-      .with(Glyph::recolor_sprite(
+    Object::structure_passable()
+      .glyph(Glyph::recolor_sprite(
         "textures/space_qud/crystal.png",
         '*',
         Color::srgb(0.5, 0.4, 0.9),
         Color::srgb(0.3, 0.2, 0.6)
       ))
-      .with(Named::s("Wizard's Tower", "A squat stone tower. Faint light pulses in the windows."))
-      .with(ShowOnCompass)
+      .named(Named::s("Wizard's Tower", "A squat stone tower. Faint light pulses in the windows."))
+      .compass()
   ));
 
   center
@@ -1119,7 +1119,7 @@ fn place_resonance_lens(loc: &mut Location, seed: u64) {
   let top = (candidates.len() / 5).max(1);
   let &(lx, ly, _) = &candidates[rng.gen_range(0..top)];
 
-  loc.spawn_objects.push((lx, ly, target_z, Object::ground_item(Item::ResonanceLens).with(ShowOnCompass)));
+  loc.spawn_objects.push((lx, ly, target_z, Object::ground_item(Item::ResonanceLens).compass()));
 }
 
 /// Weighted random pick: `weights` are relative (don't need to sum to 1).
@@ -1140,14 +1140,14 @@ fn pick_weighted<T: Clone>(options: &[T], weights: &[u32], rng: &mut SmallRng) -
 fn pick_creature(tile: Tile, rng: &mut SmallRng) -> Object {
   let (options, weights): (Vec<Object>, Vec<u32>) = match tile {
     // Crystal mantises stalk the frozen lakes.
-    Tile::IceFloor => (vec![Object::MANTIS_ALIEN, Object::CRAB_ALIEN], vec![60, 40]),
+    Tile::IceFloor => (vec![Object::mantis_alien(), Object::crab_alien()], vec![60, 40]),
     _ => (
       vec![
-        Object::MANTIS_ALIEN,
-        Object::CRAB_ALIEN,
-        Object::ALIEN_RUNNER,
-        Object::RAT_SOLDIER,
-        Object::ROBOT_DOG
+        Object::mantis_alien(),
+        Object::crab_alien(),
+        Object::alien_runner(),
+        Object::rat_soldier(),
+        Object::robot_dog()
       ],
       vec![30, 20, 20, 15, 15]
     )

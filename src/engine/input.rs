@@ -1,8 +1,6 @@
-//! Keyboard / mouse state, keyboard text messages and wheel accumulation.
+//! Keyboard and mouse state for one frame.
 
-use {super::{ecs::Resource,
-             math::Vec2,
-             message::Message},
+use {super::math::Vec2,
      std::{collections::HashSet, hash::Hash}};
 
 macro_rules! key_codes {
@@ -13,9 +11,6 @@ macro_rules! key_codes {
     impl KeyCode {
       pub fn from_code(code: &str) -> KeyCode {
         match code { $($code => KeyCode::$name,)* _ => KeyCode::Unidentified }
-      }
-      pub fn name(self) -> &'static str {
-        match self { $(KeyCode::$name => $code,)* KeyCode::Unidentified => "Unidentified" }
       }
     }
   };
@@ -40,6 +35,18 @@ key_codes! {
   F10 = "F10", F11 = "F11", F12 = "F12",
 }
 
+pub const DIGITS: [KeyCode; 9] = [
+  KeyCode::Digit1,
+  KeyCode::Digit2,
+  KeyCode::Digit3,
+  KeyCode::Digit4,
+  KeyCode::Digit5,
+  KeyCode::Digit6,
+  KeyCode::Digit7,
+  KeyCode::Digit8,
+  KeyCode::Digit9
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MouseButton {
   Left,
@@ -48,94 +55,78 @@ pub enum MouseButton {
   Other(u16)
 }
 
-/// Pressed / just-pressed / just-released tracking for any button type.
-pub struct ButtonInput<T: Copy + Eq + Hash> {
-  pressed: HashSet<T>,
-  just_pressed: HashSet<T>,
-  just_released: HashSet<T>
+/// Held / pressed-this-frame / released-this-frame sets.
+pub struct Buttons<T: Copy + Eq + Hash> {
+  held: HashSet<T>,
+  down: HashSet<T>,
+  up: HashSet<T>
 }
 
-impl<T: Copy + Eq + Hash> Default for ButtonInput<T> {
-  fn default() -> Self {
-    ButtonInput { pressed: HashSet::new(), just_pressed: HashSet::new(), just_released: HashSet::new() }
-  }
+impl<T: Copy + Eq + Hash> Default for Buttons<T> {
+  fn default() -> Self { Buttons { held: HashSet::new(), down: HashSet::new(), up: HashSet::new() } }
 }
 
-impl<T: Copy + Eq + Hash + 'static> Resource for ButtonInput<T> {}
-
-impl<T: Copy + Eq + Hash> ButtonInput<T> {
-  pub fn press(&mut self, b: T) {
-    if self.pressed.insert(b) {
-      self.just_pressed.insert(b);
+impl<T: Copy + Eq + Hash> Buttons<T> {
+  pub(crate) fn press(&mut self, b: T) {
+    if self.held.insert(b) {
+      self.down.insert(b);
     }
   }
-  pub fn release(&mut self, b: T) {
-    if self.pressed.remove(&b) {
-      self.just_released.insert(b);
+  pub(crate) fn release(&mut self, b: T) {
+    if self.held.remove(&b) {
+      self.up.insert(b);
     }
   }
-  pub fn release_all(&mut self) {
-    let all: Vec<T> = self.pressed.iter().copied().collect();
-    for b in all {
-      self.release(b);
+  pub(crate) fn release_all(&mut self) {
+    for b in std::mem::take(&mut self.held) {
+      self.up.insert(b);
     }
   }
-  pub fn pressed(&self, b: T) -> bool { self.pressed.contains(&b) }
-  pub fn just_pressed(&self, b: T) -> bool { self.just_pressed.contains(&b) }
-  pub fn just_released(&self, b: T) -> bool { self.just_released.contains(&b) }
+  pub(crate) fn end_frame(&mut self) {
+    self.down.clear();
+    self.up.clear();
+  }
+  pub fn held(&self, b: T) -> bool { self.held.contains(&b) }
+  pub fn pressed(&self, b: T) -> bool { self.down.contains(&b) }
+  pub fn released(&self, b: T) -> bool { self.up.contains(&b) }
+  pub fn any_held(&self, bs: impl IntoIterator<Item = T>) -> bool { bs.into_iter().any(|b| self.held(b)) }
   pub fn any_pressed(&self, bs: impl IntoIterator<Item = T>) -> bool { bs.into_iter().any(|b| self.pressed(b)) }
-  pub fn any_just_pressed(&self, bs: impl IntoIterator<Item = T>) -> bool { bs.into_iter().any(|b| self.just_pressed(b)) }
-  pub fn all_pressed(&self, bs: impl IntoIterator<Item = T>) -> bool { bs.into_iter().all(|b| self.pressed(b)) }
-  pub fn get_pressed(&self) -> impl Iterator<Item = &T> { self.pressed.iter() }
-  pub fn get_just_pressed(&self) -> impl Iterator<Item = &T> { self.just_pressed.iter() }
-  /// Forget a just-pressed edge so later systems don't react to it.
-  pub fn clear_just_pressed(&mut self, b: T) -> bool { self.just_pressed.remove(&b) }
-  /// End-of-frame: drop the edge sets.
-  pub fn clear(&mut self) {
-    self.just_pressed.clear();
-    self.just_released.clear();
+  /// Forget a press so later code this frame doesn't see it.
+  pub fn consume(&mut self, b: T) -> bool { self.down.remove(&b) }
+}
+
+#[derive(Default)]
+pub struct Input {
+  pub keys: Buttons<KeyCode>,
+  pub mouse: Buttons<MouseButton>,
+  /// Cursor in logical pixels (None outside the window).
+  pub cursor: Option<Vec2>,
+  /// Wheel lines this frame (positive y = up).
+  pub scroll: Vec2,
+  /// Printable text typed this frame.
+  pub text: String,
+  /// Keys pressed this frame including OS key repeats, in order.
+  pub key_events: Vec<KeyCode>
+}
+
+impl Input {
+  pub fn held(&self, k: KeyCode) -> bool { self.keys.held(k) }
+  pub fn pressed(&self, k: KeyCode) -> bool { self.keys.pressed(k) }
+  /// Pressed this frame, including OS auto-repeat.
+  pub fn typed(&self, k: KeyCode) -> bool { self.key_events.contains(&k) }
+  pub fn shift(&self) -> bool { self.held(KeyCode::ShiftLeft) || self.held(KeyCode::ShiftRight) }
+  pub fn ctrl(&self) -> bool {
+    self.keys.any_held([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight])
+  }
+  /// Index of the digit key 1-9 pressed this frame.
+  pub fn digit(&self) -> Option<usize> { DIGITS.iter().position(|k| self.pressed(*k)) }
+  pub fn clicked(&self) -> bool { self.mouse.pressed(MouseButton::Left) }
+
+  pub(crate) fn end_frame(&mut self) {
+    self.keys.end_frame();
+    self.mouse.end_frame();
+    self.scroll = Vec2::ZERO;
+    self.text.clear();
+    self.key_events.clear();
   }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ButtonState {
-  Pressed,
-  Released
-}
-
-impl ButtonState {
-  pub fn is_pressed(&self) -> bool { *self == ButtonState::Pressed }
-}
-
-/// Logical key (what the key produces), as far as the game cares.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Key {
-  Character(String),
-  Enter,
-  Escape,
-  Backspace,
-  Tab,
-  Space,
-  Other(String)
-}
-
-/// One keyboard event, delivered as a message.
-#[derive(Clone, Debug)]
-pub struct KeyboardInput {
-  pub key_code: KeyCode,
-  pub logical_key: Key,
-  pub state: ButtonState,
-  /// Text produced by the key press (None for non-printing keys).
-  pub text: Option<String>,
-  pub repeat: bool
-}
-
-impl Message for KeyboardInput {}
-
-/// Mouse wheel delta accumulated over the frame (lines; positive y = scroll up).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AccumulatedMouseScroll {
-  pub delta: Vec2
-}
-
-impl Resource for AccumulatedMouseScroll {}

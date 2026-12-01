@@ -62,10 +62,10 @@ gggggggggggggggggggggggggggggggggggggggggggggggg
   .assoc('~', (Tile::AlienFluid, []))
   .assoc('t', (Tile::AlienGrass, [Object::random_tree()]))
   .assoc('P', (Tile::ShipDock, []))
-  .assoc('@', (Tile::WoodTile, [Object::BED]))
+  .assoc('@', (Tile::WoodTile, [Object::bed()]))
   .assoc('R', (Tile::StationFloor, [npcs::tutorial::ori1()]))
-  .assoc('K', (Tile::StationFloor, [Object::CRAFTING_TABLE]))
-  .assoc('D', (Tile::StationFloor, [Object::DOOR]))
+  .assoc('K', (Tile::StationFloor, [Object::crafting_table()]))
+  .assoc('D', (Tile::StationFloor, [Object::door()]))
   .assoc('.', (Tile::StationFloor, []))
 }
 

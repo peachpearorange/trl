@@ -1,13 +1,11 @@
-//! Immediate-mode UI: game systems rebuild a `Node` tree every frame into
-//! [`UiTree`]; the engine lays it out (a small flexbox subset), draws it on
-//! top of everything and resolves clicks against the previous frame's layout.
+//! Immediate-mode UI: the app pushes a `Node` tree into [`Ui`] every frame;
+//! the engine lays it out (a small flexbox subset), draws it on top of
+//! everything and resolves clicks against the previous frame's layout.
 
-use {super::{assets::{Assets, Handle, Image},
-             ecs::{Resource, World},
-             input::{ButtonInput, MouseButton},
+use {super::{gfx::ImageId,
+             input::{Input, MouseButton},
              math::{Color, Rect, Vec2},
-             render::text,
-             window::Window},
+             text},
      std::hash::{Hash, Hasher}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -112,7 +110,7 @@ pub enum Content {
   #[default]
   None,
   Text { spans: Vec<(String, Color)>, size: f32 },
-  Image { handle: Handle<Image>, tint: Color }
+  Image { image: ImageId, tint: Color }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,8 +130,8 @@ impl Node {
   pub fn spans(spans: Vec<(String, Color)>, size: f32) -> Self {
     Node { content: Content::Text { spans, size }, ..Default::default() }
   }
-  pub fn image(handle: Handle<Image>, w: f32, h: f32) -> Self {
-    let mut n = Node { content: Content::Image { handle, tint: Color::WHITE }, ..Default::default() };
+  pub fn image(image: ImageId, w: f32, h: f32) -> Self {
+    let mut n = Node { content: Content::Image { image, tint: Color::WHITE }, ..Default::default() };
     n.style.width = Val::Px(w);
     n.style.height = Val::Px(h);
     n
@@ -236,25 +234,14 @@ impl Node {
 }
 
 // ---------------------------------------------------------------------------
-// Resources
+// Ui
 // ---------------------------------------------------------------------------
-
-/// The tree to draw this frame (replaced by game systems every frame).
-#[derive(Default)]
-pub struct UiTree {
-  pub layers: Vec<Node>
-}
-impl Resource for UiTree {}
-
-impl UiTree {
-  pub fn push(&mut self, n: Node) { self.layers.push(n); }
-}
 
 #[derive(Clone, Debug)]
 pub enum UiPrim {
   Rect { rect: Rect, color: Color, radius: f32 },
   Text { pos: Vec2, text: String, size: f32, color: Color },
-  Image { rect: Rect, handle: Handle<Image>, tint: Color },
+  Image { rect: Rect, image: ImageId, tint: Color },
   Clip(Option<Rect>)
 }
 
@@ -264,13 +251,12 @@ pub struct UiOutput {
   pub prims: Vec<UiPrim>,
   pub hits: Vec<(UiId, Rect)>
 }
-impl Resource for UiOutput {}
 
-/// Pointer state against the UI (from the previous frame's layout).
+/// UI tree for this frame plus pointer state resolved against last frame's layout.
 #[derive(Default)]
-pub struct UiInput {
-  /// Cursor position in logical pixels (None when outside the window).
-  pub cursor: Option<Vec2>,
+pub struct Ui {
+  /// Layers drawn bottom to top. Layers without insets fill the window.
+  pub layers: Vec<Node>,
   pub hovered: Option<UiId>,
   /// Hover target differs from last frame (mouse moved onto a new element).
   pub hovered_changed: bool,
@@ -278,29 +264,40 @@ pub struct UiInput {
   pub right_clicked: Option<UiId>,
   /// Cursor is over any interactive or opaque UI element.
   pub over_ui: bool,
-  pub(crate) opaque: Vec<Rect>
+  pub(crate) out: UiOutput,
+  opaque: Vec<Rect>
 }
-impl Resource for UiInput {}
 
-impl UiInput {
+impl Ui {
+  pub fn push(&mut self, n: Node) { self.layers.push(n); }
   pub fn is_hovered(&self, id: UiId) -> bool { self.hovered == Some(id) }
   pub fn is_clicked(&self, id: UiId) -> bool { self.clicked == Some(id) }
-}
 
-pub(crate) fn update_input(world: &mut World) {
-  let cursor = world.entities_with::<Window>().first().and_then(|e| world.get::<Window>(*e)).and_then(|w| w.cursor_position());
-  let mouse = world.resource::<ButtonInput<MouseButton>>();
-  let (left, right) = (mouse.just_pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Right));
-  let out = world.resource::<UiOutput>();
-  let hovered = cursor.and_then(|c| out.hits.iter().rev().find(|(_, r)| r.contains(c)).map(|(id, _)| *id));
-  let over = cursor.is_some_and(|c| world.resource::<UiInput>().opaque.iter().any(|r| r.contains(c)));
-  let input = world.resource_mut::<UiInput>();
-  input.cursor = cursor;
-  input.hovered_changed = input.hovered != hovered;
-  input.hovered = hovered;
-  input.clicked = if left { hovered } else { None };
-  input.right_clicked = if right { hovered } else { None };
-  input.over_ui = over || hovered.is_some();
+  pub(crate) fn begin(&mut self, input: &Input) {
+    let cursor = input.cursor;
+    let hovered = cursor.and_then(|c| self.out.hits.iter().rev().find(|(_, r)| r.contains(c)).map(|(id, _)| *id));
+    let over = cursor.is_some_and(|c| self.opaque.iter().any(|r| r.contains(c)));
+    self.hovered_changed = self.hovered != hovered;
+    self.hovered = hovered;
+    self.clicked = if input.mouse.pressed(MouseButton::Left) { hovered } else { None };
+    self.right_clicked = if input.mouse.pressed(MouseButton::Right) { hovered } else { None };
+    self.over_ui = over || hovered.is_some();
+  }
+
+  /// Lay out this frame's layers (logical window size) and clear them.
+  pub(crate) fn layout(&mut self, size: Vec2) {
+    let mut out = UiOutput::default();
+    let mut ctx = Ctx { out: &mut out, opaque: Vec::new(), clip: None };
+    let mut screen = Node { children: std::mem::take(&mut self.layers), ..Node::col().w(Val::Px(size.x)).h(Val::Px(size.y)) };
+    for l in &mut screen.children {
+      if l.style.absolute.is_none() {
+        l.style.absolute = Some(Inset { left: Some(0.0), top: Some(0.0), right: Some(0.0), bottom: Some(0.0) });
+      }
+    }
+    layout_children(&screen, Rect::new(0.0, 0.0, size.x, size.y), &mut ctx);
+    self.opaque = std::mem::take(&mut ctx.opaque);
+    self.out = out;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -503,8 +500,8 @@ fn arrange(n: &Node, rect: Rect, ctx: &mut Ctx) {
         y += lh;
       }
     }
-    Content::Image { handle, tint } => {
-      ctx.out.prims.push(UiPrim::Image { rect: inner, handle: handle.clone(), tint: *tint });
+    Content::Image { image, tint } => {
+      ctx.out.prims.push(UiPrim::Image { rect: inner, image: *image, tint: *tint });
     }
     Content::None => {}
   }
@@ -638,51 +635,12 @@ fn layout_children(n: &Node, inner: Rect, ctx: &mut Ctx) {
   }
 }
 
-/// Lay out `UiTree` into `UiOutput` (run once per frame before rendering).
-pub(crate) fn layout(world: &mut World) {
-  let size = world
-    .entities_with::<Window>()
-    .first()
-    .and_then(|e| world.get::<Window>(*e))
-    .map_or(Vec2::new(1200.0, 800.0), |w| w.size());
-  let layers = std::mem::take(&mut world.resource_mut::<UiTree>().layers);
-  let mut out = UiOutput::default();
-  let mut ctx = Ctx { out: &mut out, opaque: Vec::new(), clip: None };
-  // Layers without insets fill the window; layers with insets are positioned
-  // like absolutely-positioned children of the window.
-  let screen = Node { children: layers, ..Node::col().w(Val::Px(size.x)).h(Val::Px(size.y)) };
-  let mut screen = screen;
-  for l in &mut screen.children {
-    if l.style.absolute.is_none() {
-      l.style.absolute = Some(Inset { left: Some(0.0), top: Some(0.0), right: Some(0.0), bottom: Some(0.0) });
-    }
-  }
-  layout_children(&screen, Rect::new(0.0, 0.0, size.x, size.y), &mut ctx);
-  let opaque = std::mem::take(&mut ctx.opaque);
-  world.resource_mut::<UiInput>().opaque = opaque;
-  *world.resource_mut::<UiOutput>() = out;
-}
-
-pub(crate) fn install(world: &mut World) {
-  world.init_resource::<UiTree>();
-  world.init_resource::<UiOutput>();
-  world.init_resource::<UiInput>();
-}
-
-/// Size of an image asset in pixels (for UI image nodes).
-pub fn image_size(world: &World, h: &Handle<Image>) -> Option<Vec2> {
-  world.get_resource::<Assets<Image>>().and_then(|a| a.get(h)).map(|i| i.size_f32())
-}
-
-
 #[cfg(test)]
 mod tests {
   use super::*;
   #[test]
   fn overlay_layout() {
-    let mut world = World::new();
-    install(&mut world);
-    world.spawn(Window::default());
+    let mut ui = Ui::default();
     let boxed = Node::col().pad(16.0).min_w(300.0).bg(Color::BLACK).child(Node::text("Paused", 18.0, Color::WHITE)).child(
       Node::row().w(Val::Percent(100.0)).child(Node::text("row", 17.0, Color::WHITE))
     );
@@ -691,9 +649,9 @@ mod tests {
       .h(Val::Percent(100.0))
       .child(Node::row().grow().child(Node::col().grow()).child(Node::col().w(Val::Percent(30.0)).bg(Color::WHITE)))
       .child(Node::fill_overlay(Color::srgba(0.0, 0.0, 0.0, 0.5)).child(boxed));
-    world.resource_mut::<UiTree>().push(root);
-    layout(&mut world);
-    for p in &world.resource::<UiOutput>().prims {
+    ui.push(root);
+    ui.layout(Vec2::new(1200.0, 800.0));
+    for p in &ui.out.prims {
       println!("{p:?}");
     }
   }
