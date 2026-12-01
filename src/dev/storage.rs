@@ -40,7 +40,7 @@ pub fn list(dir: &str, ext: &str) -> Vec<String> {
     }
     // Files shipped with the build (embedded assets) are listed too.
     if let Some(rel) = dir.strip_prefix("assets/") {
-      for p in crate::engine::assets::list_assets(rel) {
+      for p in crate::engine::image::list_assets(rel) {
         if let Some(name) = p.rsplit('/').next()
           && name.ends_with(&format!(".{ext}"))
           && !names.iter().any(|n| n == name)
@@ -66,7 +66,7 @@ pub fn read_bytes(dir: &str, name: &str) -> Option<Vec<u8>> {
     {
       return base64_decode(&v);
     }
-    dir.strip_prefix("assets/").and_then(|rel| crate::engine::assets::try_load_asset_bytes(&format!("{rel}/{name}")))
+    dir.strip_prefix("assets/").and_then(|rel| crate::engine::image::try_load_asset_bytes(&format!("{rel}/{name}")))
   }
 }
 

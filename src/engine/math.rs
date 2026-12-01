@@ -85,7 +85,7 @@ impl LinearRgba {
   pub fn to_vec4(self) -> Vec4 { Vec4::new(self.red, self.green, self.blue, self.alpha) }
 }
 
-/// Color in either sRGB or linear space (bevy-compatible subset).
+/// Color in either sRGB or linear space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Color {
   Srgba(Srgba),

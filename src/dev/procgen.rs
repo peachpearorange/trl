@@ -3,9 +3,9 @@
 //! minimap. "Use for Vera Spera" makes the in-game deferred generator use
 //! these parameters (if Vera Spera hasn't been generated yet this run).
 
-use {super::{DevMode, button, in_mode},
-     crate::{engine::{prelude::*,
-                      ui::{Align, Inset, Node, Val, ui_id}},
+use {super::button,
+     crate::{engine::{Cx, platform::{now_secs, unix_millis}, prelude::*},
+             entities::Kind,
              galaxy::Location,
              locations::natural_planet::{self, NaturalParams},
              tiles::Tile},
@@ -19,12 +19,11 @@ pub fn natural_params(default: NaturalParams) -> NaturalParams {
   NATURAL_OVERRIDE.lock().ok().and_then(|g| g.clone()).unwrap_or(default)
 }
 
-#[derive(Resource)]
-struct ProcGen {
+pub struct ProcGen {
   params: NaturalParams,
   z: usize,
   loc: Option<Location>,
-  preview: Handle<Image>,
+  preview: Option<ImageId>,
   preview_dirty: bool,
   stats: Vec<(String, usize)>,
   gen_ms: f64,
@@ -37,7 +36,7 @@ impl Default for ProcGen {
       params: NaturalParams { name: "Vera Spera", seed: natural_planet::SEED, breathable: true, tree_density: 0.6 },
       z: 0,
       loc: None,
-      preview: Handle::default(),
+      preview: None,
       preview_dirty: false,
       stats: Vec::new(),
       gen_ms: 0.0,
@@ -46,19 +45,19 @@ impl Default for ProcGen {
   }
 }
 
-pub struct ProcGenPlugin;
-
-impl Plugin for ProcGenPlugin {
-  fn build(&self, app: &mut App) {
-    app.init_resource::<ProcGen>().add_systems(Update, (procgen_input, procgen_generate, procgen_ui).chain().run_if(in_mode(DevMode::ProcGen)));
-  }
-}
-
 const IDS: [&str; 10] = ["pg_seed_dec", "pg_seed_inc", "pg_seed_rand", "pg_tree_dec", "pg_tree_inc", "pg_breath", "pg_gen", "pg_z_up", "pg_z_down", "pg_apply"];
 
-fn procgen_input(mut pg: ResMut<ProcGen>, ui: Res<UiInput>, keys: Res<ButtonInput<KeyCode>>) {
+impl ProcGen {
+  pub fn frame(&mut self, cx: &mut Cx) {
+    self.input(&cx.input, &cx.ui);
+    self.generate(&mut cx.gfx.images);
+    self.ui(cx);
+  }
+
+fn input(&mut self, keys: &Input, ui: &Ui) {
+  let pg = self;
   let id = |s: &str| ui_id(s, 0);
-  let mut regen = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::KeyG);
+  let mut regen = keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::KeyG);
   if let Some(c) = ui.clicked {
     if c == id(IDS[0]) {
       pg.params.seed = pg.params.seed.wrapping_sub(1);
@@ -67,7 +66,7 @@ fn procgen_input(mut pg: ResMut<ProcGen>, ui: Res<UiInput>, keys: Res<ButtonInpu
       pg.params.seed = pg.params.seed.wrapping_add(1);
       regen = true;
     } else if c == id(IDS[2]) {
-      pg.params.seed = (crate::engine::time::unix_millis() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+      pg.params.seed = unix_millis().wrapping_mul(0x9E37_79B9_7F4A_7C15);
       regen = true;
     } else if c == id(IDS[3]) {
       pg.params.tree_density = ((pg.params.tree_density - 0.05) * 100.0).round() / 100.0;
@@ -94,11 +93,11 @@ fn procgen_input(mut pg: ResMut<ProcGen>, ui: Res<UiInput>, keys: Res<ButtonInpu
       *g = Some(pg.params.clone());
     }
   }
-  if keys.just_pressed(KeyCode::PageUp) {
+  if keys.pressed(KeyCode::PageUp) {
     pg.z = pg.z.saturating_sub(1);
     pg.preview_dirty = true;
   }
-  if keys.just_pressed(KeyCode::PageDown) {
+  if keys.pressed(KeyCode::PageDown) {
     let max = pg.loc.as_ref().map_or(0, |l| l.levels.len().saturating_sub(1));
     pg.z = (pg.z + 1).min(max);
     pg.preview_dirty = true;
@@ -116,15 +115,16 @@ fn tile_rgba(t: Tile) -> [u8; 4] {
   [(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, 255]
 }
 
-fn procgen_generate(mut pg: ResMut<ProcGen>, mut images: ResMut<Assets<Image>>) {
+fn generate(&mut self, images: &mut Images) {
+  let pg = self;
   if pg.pending {
     pg.pending = false;
-    let t0 = crate::engine::time::now_secs();
+    let t0 = now_secs();
     let loc = natural_planet::generate_natural_planet(&pg.params);
-    pg.gen_ms = (crate::engine::time::now_secs() - t0) * 1000.0;
+    pg.gen_ms = (now_secs() - t0) * 1000.0;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for (_, _, _, obj) in &loc.spawn_objects {
-      let name = crate::entities::Has::<crate::entities::Named>::get(obj).map_or_else(|| "(unnamed)".to_string(), |n| n.name.to_string());
+      let name = if obj.name.name.is_empty() { "(unnamed)".to_string() } else { obj.name.name.to_string() };
       *counts.entry(name).or_default() += 1;
     }
     let mut stats: Vec<(String, usize)> = counts.into_iter().collect();
@@ -142,22 +142,26 @@ fn procgen_generate(mut pg: ResMut<ProcGen>, mut images: ResMut<Assets<Image>>) 
     let mut px = Vec::with_capacity((w * h * 4) as usize);
     for row in &level.tiles {
       for &t in row {
-        px.extend_from_slice(&tile_rgba(t));
+        px.extend_from_slice(&Self::tile_rgba(t));
       }
     }
     for (x, y, z, obj) in &loc.spawn_objects {
       if *z == pg.z && *x >= 0 && *y >= 0 && (*x as u32) < w && (*y as u32) < h {
         let i = ((*y as u32 * w + *x as u32) * 4) as usize;
-        let tree = crate::entities::Has::<crate::entities::Tree>::get(obj).is_some();
+        let tree = matches!(obj.kind, Kind::Tree);
         px[i..i + 4].copy_from_slice(if tree { &[20, 90, 30, 255] } else { &[255, 60, 60, 255] });
       }
     }
-    pg.preview = images.add(Image::from_rgba8(w, h, px));
+    match pg.preview {
+      Some(id) => images.set(id, Image::rgba(w, h, px)),
+      None => pg.preview = Some(images.add(Image::rgba(w, h, px)))
+    }
     pg.preview_dirty = false;
   }
 }
 
-fn procgen_ui(pg: Res<ProcGen>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut window: Single<&mut Window>) {
+fn ui(&self, cx: &mut Cx) {
+  let (pg, ui) = (self, &cx.ui);
   let id = |s: &str| ui_id(s, 0);
   let text = |s: String| Node::text(s, 13.0, Color::srgb(0.85, 0.85, 0.85));
   let row = |label: &str, value: String, dec: &str, inc: &str| {
@@ -165,9 +169,9 @@ fn procgen_ui(pg: Res<ProcGen>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut 
       .gap(6.0)
       .align(Align::Center)
       .child(Node::col().w(Val::Px(110.0)).child(text(label.to_string())))
-      .child(button(id(dec), "-", false, &ui))
+      .child(button(ui, id(dec), "-", false))
       .child(Node::col().w(Val::Px(150.0)).child(text(value)))
-      .child(button(id(inc), "+", false, &ui))
+      .child(button(ui, id(inc), "+", false))
   };
   let p = &pg.params;
   let applied = NATURAL_OVERRIDE.lock().ok().and_then(|g| g.clone()).is_some_and(|o| o == *p);
@@ -179,16 +183,16 @@ fn procgen_ui(pg: Res<ProcGen>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut 
     .bg(Color::srgba(0.1, 0.1, 0.13, 0.95))
     .child(Node::text("Natural planet generator", 16.0, Color::srgb(0.55, 0.88, 0.65)))
     .child(row("seed", format!("{:#x}", p.seed), IDS[0], IDS[1]))
-    .child(Node::row().gap(6.0).child(button(id(IDS[2]), "random seed", false, &ui)))
+    .child(Node::row().gap(6.0).child(button(ui, id(IDS[2]), "random seed", false)))
     .child(row("tree density", format!("{:.2}", p.tree_density), IDS[3], IDS[4]))
     .child(
       Node::row()
         .gap(6.0)
         .align(Align::Center)
         .child(Node::col().w(Val::Px(110.0)).child(text("breathable".into())))
-        .child(button(id(IDS[5]), if p.breathable { "yes" } else { "no" }, p.breathable, &ui))
+        .child(button(ui, id(IDS[5]), if p.breathable { "yes" } else { "no" }, p.breathable))
     )
-    .child(Node::row().gap(6.0).child(button(id(IDS[6]), "Regenerate (G)", false, &ui)).child(button(id(IDS[9]), "Use for Vera Spera", applied, &ui)))
+    .child(Node::row().gap(6.0).child(button(ui, id(IDS[6]), "Regenerate (G)", false)).child(button(ui, id(IDS[9]), "Use for Vera Spera", applied)))
     .child(text(format!("generated in {:.0} ms", pg.gen_ms)));
   if let Some(loc) = &pg.loc {
     panel = panel
@@ -199,17 +203,15 @@ fn procgen_ui(pg: Res<ProcGen>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut 
     }
   }
   let mut root = Node::col().w(Val::Percent(100.0)).h(Val::Percent(100.0)).bg(Color::srgb(0.06, 0.06, 0.08)).child(panel);
-  if pg.preview != Handle::default()
+  if let Some(preview) = pg.preview
     && let Some(loc) = &pg.loc
   {
     let scale = 2.0;
     root = root.child(
-      Node::image(pg.preview.clone(), loc.width as f32 * scale, loc.height as f32 * scale)
+      Node::image(preview, loc.width as f32 * scale, loc.height as f32 * scale)
         .absolute(Inset { left: Some(440.0), top: Some(40.0), ..Default::default() })
     );
   }
-  tree.push(root);
-  if window.title != "Proc-gen" {
-    window.title = "Proc-gen".into();
-  }
+  cx.ui.push(root);
+}
 }

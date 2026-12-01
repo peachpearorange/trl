@@ -6,126 +6,82 @@ Future agents: when you discover non-obvious behavior, ordering constraints, hid
 
 ## What This Repo Is
 
-- Rust game on a small in-crate engine (`src/engine/`, no Bevy). Primary
-  target is single-threaded wasm (WebGL2); native (winit + glutin, OpenGL 3.3)
-  works too and is what dev tooling uses to write repo files.
+- Rust game on a small in-crate engine (`src/engine/`, no Bevy, no ECS).
+  Primary target is single-threaded wasm (WebGL2); native (winit + glutin,
+  OpenGL 3.3) works too and is what dev tooling uses to write repo files.
 - One binary, `trl` (`src/main.rs`). `--features dev` adds the content tools
-  (`src/dev/`): F2 level editor (was the `editor` binary), F3 sprite editor
-  (was `spryte.py`), F4 proc-gen parameter editor; F1 returns to the game.
-- Core gameplay uses ECS systems in `src/main.rs` plus subsystem modules.
+  (`src/dev/`): F2 level editor, F3 sprite editor, F4 proc-gen parameter
+  editor; F1 returns to the game.
+- Game state is plain data; rules are plain functions over it.
 
 ## Engine (`src/engine/`)
 
-The engine mirrors the subset of the Bevy API the game was written against, so
-gameplay code still reads `Query`, `Res`, `Commands`, `Single`, etc. Key
-differences / gotchas:
+- `App` trait: `frame(&mut self, cx: &mut Cx)` once per display frame.
+  `platform.rs` owns the window / canvas, turns events into `Cx.input`,
+  calls the app, lays out the UI and renders. Nothing else is retained by
+  the engine between frames except images.
+- `Cx` = `input` (keys/mouse held, pressed, released this frame; typed text;
+  wheel), `dt`, `time`, `frame`, `size` (logical px), `scale`, `gfx`, `ui`,
+  `quit`.
+- `gfx.rs`: immediate draw API. `cx.gfx.pass(target, clear, view)` returns
+  a `Pass`; push `Sprite`s (texture + `Shade`: `Tint`, `Recolor` (black →
+  primary, white → secondary), `Shadow`, `Outline`), text, or a full-target
+  `Custom` GLSL pass. `View { origin, zoom }` maps world (y down) to logical
+  px. `Target::Off(n)` are screen-sized offscreen textures readable later as
+  `Tex::Target(n)`. Passes run in the order started; draws sort by z.
+- `Images`: `add`, `load(path)` (cached), `get_mut` / `set` (bumps the
+  version → re-upload). Ids live until `remove`.
+- `gl.rs`: all targets are sRGB and top-row-first, so `gl_FragCoord.y`
+  counts down from the top; the screen buffer is blitted + encoded last.
+  Sprites, text and UI rects share one batched shader (mode per vertex);
+  batches break only on texture change.
+- `ui.rs`: immediate-mode flexbox subset. Push `Node` trees into `cx.ui`;
+  `cx.ui.clicked` / `hovered` / `over_ui` come from last frame's layout
+  (`ui_id(name, idx)` ids).
+- `particles.rs`: CPU emitters (`Particles::spawn(effect, pos, ttl)`).
+- `image.rs`: `Image` + raw asset bytes (rust-embed on wasm, disk natively).
 
-- `ecs.rs` / `query.rs` / `system.rs`: sparse-set components, function systems
-  with param injection, change ticks (`Changed`, `Added`, `is_changed`).
-  `#[derive(Component | Resource | SystemSet | SystemParam | Message | Asset)]`
-  come from the `macros/` proc-macro crate (generated paths are
-  `crate::engine::…`, so derives only work inside this crate).
-- `Commands` are applied right after **each** system (no sync points to think
-  about; `ApplyDeferred` is a no-op).
-- Bevy "required components" are emulated with `Component::on_insert`:
-  `Camera2d`, `Camera`, `Sprite`, `Mesh2d`, `Text2d`, `TilemapChunk` and
-  `ParticleEffect` add `Transform` + `Visibility` if missing. Game queries rely
-  on this (e.g. `&mut Visibility` on glyph entities).
-- A system whose params fail validation (missing resource, `Single` not
-  matching exactly one entity) is skipped silently, like Bevy.
-- Schedules: `PreStartup/Startup/PostStartup` once, then
-  `First/PreUpdate/Update/PostUpdate/Last` per frame. Ordering = chains,
-  `before/after`, set chains; ties keep insertion order. A tuple's `run_if`
-  is evaluated once per frame, before its first system runs.
-- `Last` runs engine bookkeeping: asset-server flush, particles, transform +
-  visibility propagation (`GlobalTransform`, `InheritedVisibility`), UI layout.
-  Rendering happens after `Last` (`platform.rs` → `render/gl.rs`).
-- Assets are ref-counted (`Handle` holds an `Arc`); unreferenced assets are
-  dropped once per frame. `Assets::get_mut` bumps the asset version, which
-  re-uploads it to the GPU next frame — only call it when the value changes.
-- `RenderLayers` are inherited from the nearest ancestor that has them.
+## Game structure
 
-### Rendering (`render/`)
+- `entities.rs`: `Object { pos: Pos, name, glyph, solid, opaque, compass,
+  light, kind: Kind, vis: Visual }`. `Kind` is an enum: `Prop`, `Tree`,
+  `Door`, `Chest`, `Bed`, consoles, `Elevator`, `Item`, `Cloud`, `Grenade`,
+  `Creature(Box<Creature>)`, `Corpse`. `Creature` holds stats, loadout,
+  statuses and a `Mind` (`Player`, `Enemy { timers, drift }`,
+  `Npc { wander, dialogue, follower }`). Blueprints are constructor fns
+  (`Object::rat_soldier()`, `Object::door()`, …) plus builders (`.named()`,
+  `.stats()`, `.glyph()`, `.gear()`, `.solid()`, `.dialogue()`, …).
+  `Objects` is a generational arena keyed by `Id`.
+- `world.rs`: `World` = objects + player id + inventory + galaxy + ship +
+  active zone + FOV + tile index + clock + log + quests + bed save, plus
+  helpers (spawn, items, logging, `navigate` (docking + re-projecting every
+  object), `materialize`, death/respawn). Rules push `Fx` events for visuals.
+- `combat.rs`: `world_step(w)` – everything one sim step does: deaths/loot,
+  enemy AI (flow field), enemy abilities, statuses, grenades, bullets,
+  clouds, NPC wander/followers, airlocks.
+- `actions.rs`: menus (`Menu` enum: creator, pause, interact, crafting,
+  dialogue, quest log), interaction options per tile, `dispatch(Action)`,
+  `player_turn` (move / bump / attack / wait).
+- `abilities.rs`: ability bar from the loadout, cooldowns, firing.
+- `view.rs`: draws a frame. Tiles: per-tile FOV fade, visible window
+  composed on the CPU from the baked tileset (cached by content hash), then
+  `blobs::ccl_recolor` brightness jitter → target 0. Objects (shadow,
+  outline, sprite; stacking, lunge, loot arc, death shrink, flash, walk
+  frames) → target 1. `DISPLAY_FS` composites both, waves liquids, dims by
+  the R8 FOV lightmap, aberration + scanlines. `fx.rs` turns `Fx` into
+  particles.
+- `hud.rs`: builds the HUD / menus from the world every frame.
+- `game.rs`: `Game` (the `App`): input → menus or world input → sim step
+  timing → view → HUD. Tests here dock at every location and time frames.
 
-- Every camera renders into an sRGB offscreen texture stored top-row-first
-  (y-flipped projection), so `gl_FragCoord.y` counts down from the top like
-  wgpu did. The window camera's target is blitted + sRGB-encoded at the end.
-- Materials are `Material2d` impls that return a GLSL ES 3.0 fragment body and
-  their uniforms/textures (`MaterialDraw`); see `recolor.rs`, `shadow.rs`,
-  `outline.rs`, `post_process.rs` (display composite).
-- Tilemaps are composed on the CPU each time the visible tile window or its
-  tile data changes, then drawn as one quad. `post_process::ccl_recolor` runs
-  on that composed image (connected same-colour blobs get a stable
-  brightness jitter); it replaced a WebGPU compute pass.
-- Particles (`particles.rs`) are CPU-simulated squares in world space.
-- UI (`ui.rs`) is immediate-mode: systems push a `Node` tree into `UiTree`
-  every frame; `UiInput` reports hover/clicks against last frame's layout
-  (ids from `ui_id`). Text uses `assets/fonts/FiraMono-subset.ttf`; glyphs
-  missing from the subset fall back to ASCII.
+## Main Loop and Timing
 
-## Entrypoints
-
-- `src/main.rs`
-  - Builds initial galaxy/location state
-  - Inserts core resources (`Galaxy`, `Ship`, `CurrentZone`, UI/resources)
-  - Registers plugins (`UiPlugin`, `ParticlesPlugin`, `PostProcessPlugin`, `OutlinePlugin`)
-  - Spawns world/player/cameras
-  - Runs per-frame simulation + rendering systems
-- `src/dev/` (only with `--features dev`)
-  - `level_editor.rs` + `level_editor/ui.rs`: canvas editor, WFC preview (G),
-    save/load (`editor_saves/`), prefab export (E → `editor_export.txt`)
-  - `sprite_editor.rs`: 20×20 mask sprites in `assets/textures/space_qud`
-  - `procgen.rs`: natural-planet parameters + minimap preview; "Use for Vera
-    Spera" overrides the in-game generator for this run
-  - `storage.rs`: native = repo files; web = localStorage + browser download
-  - Tools pause the game: `main.rs` gates the game's Update sets and
-    `ui::GameUi` with `dev::game_active`.
-
-## Runtime Model (High Level)
-
-- Authoritative world content is stored in `Galaxy` (`src/galaxy.rs`).
-- Play happens in a merged active zone (`CurrentZone(ActiveZone)`) from `src/active_zone.rs`.
-- Entity tile occupancy is indexed each frame in `TileEntityIndex` (`src/combat.rs`) and reused by AI + interactions.
-- Visibility is maintained through `Fov` (`src/level.rs` + update systems in `src/main.rs`).
-- UI is resource-driven:
-  - gameplay systems update state/resources/log
-  - `src/ui.rs` sync systems mirror that into display resources; `build_ui`
-    rebuilds the immediate-mode tree from them every frame
-
-## Main Gameplay Loop
-
-Most orchestration lives in `src/main.rs`:
-
-- Input and movement (`accumulate_dir`, `player_input`)
-- Interaction resolution (`resolve_bump_interact`, `apply_bump_auto_interact`)
-- Menus/dialogue/crafting handlers
-- Deferred actions application:
-  - navigation
-  - chest/loot flushing
-  - bed save application
-- Simulation scheduling via frame/tick resources (`RenderFrame`, `Clock`, `TurnBasedWorldState`) and sim-step sets
-
-## Major Subsystems and Where They Live
-
-- Entity/component model + object constructors: `src/entities.rs`
-- Combat, AI, pathing, status ticking: `src/combat.rs`
-- Abilities/loadout targeting/cooldowns: `src/abilities.rs`
-- Path/trajectory overlay: `src/path_overlay.rs`
-- UI plugin and display sync: `src/ui.rs`
-- Tile/sprite/palette/render metadata:
-  - `src/tiles.rs`
-  - `src/sprites.rs`
-- Prefabs and stamping helpers: `src/prefabs.rs`
-- Loot + crafting:
-  - `src/loot.rs`
-  - `src/crafting.rs`
-- Docking and ship:
-  - `src/docking.rs`
-  - `src/ship.rs`
-- Visual effects/render layers:
-  - particles: `src/particles.rs`
-  - outlines: `src/outline.rs`
-  - post-process pipeline: `src/post_process.rs`
+- Real time: a world step every `RENDER_FRAMES_PER_SIM_STEP` (8) frames.
+- Turn based: a step when the player has input or owes turns
+  (`clock.pending`), at most every 8 frames. `clock.spend_turn()` is how an
+  action costs time; `enemy_ai` pays one pending turn per step.
+- Menus own input while open (`actions::menu_input` returns true).
+- World coordinates: tile (x, y) covers `[x·TILE, (x+1)·TILE)`, y down.
 
 ## Content Generation and Locations
 
@@ -177,30 +133,26 @@ Most orchestration lives in `src/main.rs`:
 
 ## Data Flow Notes That Save Time
 
-- `Location` components are the authoritative tile positions for entities.
-- `TileEntityIndex` is rebuilt from those positions and should be consulted when adding AI/interaction logic.
-- Deferred generation is used for some locations; `Galaxy` can materialize those on demand when docking/navigation occurs.
-- Ability UI and targeting are resource-driven (`TargetingState`, ability slot resources) rather than direct UI mutation.
-- Zone navigation (`apply_pending_navigation`) **despawns every tilemap chunk + entity and respawns fresh ones**, and resets `Fov`. Any cached per-tile *visual* state that persists across frames (e.g. the FOV fade `brightness` grid in `update_fov_visuals`) must key off the live chunk `Entity` and reset when it changes — otherwise stale state plus a "skip if unchanged" optimization leaves the new empty chunk unwritten.
-- `update_fov` rebuilds `Fov` from scratch *every* frame (in the ungated `EveryFrame` set) from the level's opaque tiles plus all `BlocksSight` entities (closed doors). It mutates the resource unconditionally, so `Fov.is_changed()` is effectively always true — don't gate visuals on it.
-- `Assets::get_mut` bumps the asset's version **whether or not you write a different value**; for images that means a GPU re-upload. Only `get_mut` when the value actually changes, and gate per-entity visual systems on `Visibility::Hidden` so off-FOV entities don't churn (`update_fov_visuals` sets each `GlyphVisual` entity's `Visibility` from `fov.is_visible`).
+- `World.index` (objects per tile) is rebuilt by `reindex()` in
+  `world_step` and `navigate`; `spawn` adds to it. Moves via `pos.move_to`
+  don't update it until the next rebuild, and `at_tile` filters dead ids.
+- `navigate` swaps the zone, re-projects every object (`Pos::At` ↔
+  `Pos::Dormant` per active world), bumps `zone_gen` (the view resets its
+  FOV fade on that) and materializes unvisited locations once.
+- Visual state lives in `Object.vis`, owned by `view.rs`; `vis.ready =
+  false` snaps an object to its tile next frame.
 
 ## Practical "Where To Edit" Guide
 
-- Add a new player action or interact behavior: `src/main.rs`, `src/entities.rs`, maybe `src/ui.rs`
-- Add a new enemy behavior: `src/combat.rs` (+ object definition in `src/entities.rs`)
-- Add a new item/loot/craft chain: `src/level.rs`, `src/loot.rs`, `src/crafting.rs`, `src/entities.rs`
-- Add a new location type:
-  - handcrafted: `src/locations/*.rs` + registration in startup path
-  - procedural: `src/locations/planet_gen.rs` or `src/locations/station_gen.rs`
-- Add visual effects/presentation:
-  - particles/outlines/post: corresponding module above
-  - tile art/palette behavior: `src/sprites.rs` and `src/tiles.rs`
+- New player action / interaction: `actions.rs` (+ `Kind` in `entities.rs`)
+- New enemy behaviour: `combat.rs` (+ blueprint in `entities.rs`)
+- New item / loot / recipe: `level.rs`, `loot.rs`, `crafting.rs`
+- New location: `locations/*.rs`, registered in `game::build_galaxy`
+- Visuals: `view.rs`, `fx.rs`, `sprites.rs`, `tiles.rs`; UI: `hud.rs`
 
 ## Files Worth Treating Carefully
 
-- `src/main.rs`: central orchestration and system ordering; small ordering changes can have large side effects.
-- `src/entities.rs`: many constructors and shared gameplay definitions.
-- `src/combat.rs`: dense AI/combat logic with multiple systems depending on shared resources.
-- `src/locations/planet_gen.rs`: large procedural pipeline, easy to introduce regressions if touched broadly.
-
+- `game.rs`: frame order (menus → input → player turn → world step → view).
+- `combat.rs`: step order inside `world_step` matters (deaths before AI,
+  reindex before NPCs).
+- `locations/planet_gen.rs`: large procedural pipeline.

@@ -162,7 +162,7 @@ pub fn ray_cast_target(
 //   LINE_DIAG_NW ╲   pure NW–SE diagonal
 //   LINE_DIAG_NE ╱   pure NE–SW diagonal
 //
-// Bevy rotation: Quat::from_rotation_z(θ) rotates CCW.
+// Sprite rotation (radians) is counter-clockwise on screen.
 //   90° CCW maps: E→N, N→W, W→S, S→E, NE→NW, NW→SW, SW→SE, SE→NE
 // Sprite flip_x mirrors the texture horizontally before the transform rotation.
 

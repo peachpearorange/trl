@@ -6,9 +6,8 @@
 //! Keys: 1/2/3 colour · Q pencil · R rect · M move · C copy · F fill ·
 //! Esc cancel · U undo · Ctrl+S save. LMB paints, RMB erases (pencil).
 
-use {super::{DevMode, TextField, button, in_mode, storage},
-     crate::engine::{prelude::*,
-                     ui::{Align, Inset, Node, UiId, Val, ui_id}},
+use {super::{TextField, button, storage},
+     crate::engine::{Cx, input::Input, prelude::*},
      std::collections::VecDeque};
 
 const GRID: usize = 20;
@@ -40,8 +39,7 @@ const TOOLS: [(Tool, &str); 5] =
 
 type Pixels = [[Px; GRID]; GRID];
 
-#[derive(Resource)]
-struct Spryte {
+pub struct SpriteEditor {
   pixels: Pixels,
   history: Vec<Pixels>,
   color: Px,
@@ -67,9 +65,9 @@ struct Floating {
   grab: Option<((usize, usize), (i32, i32))>
 }
 
-impl Default for Spryte {
-  fn default() -> Self {
-    Spryte {
+impl SpriteEditor {
+  pub fn new() -> Self {
+    SpriteEditor {
       pixels: [[Px::Clear; GRID]; GRID],
       history: Vec::new(),
       color: Px::Black,
@@ -87,7 +85,7 @@ impl Default for Spryte {
   }
 }
 
-impl Spryte {
+impl SpriteEditor {
   fn snapshot(&mut self) {
     self.history.push(self.pixels);
     if self.history.len() > 100 {
@@ -248,18 +246,15 @@ impl Spryte {
   }
 }
 
-pub struct SpriteEditorPlugin;
-
-impl Plugin for SpriteEditorPlugin {
-  fn build(&self, app: &mut App) {
-    app
-      .init_resource::<Spryte>()
-      .add_systems(Update, (spryte_input, spryte_ui).chain().run_if(in_mode(DevMode::SpriteEditor)));
+impl SpriteEditor {
+  pub fn frame(&mut self, cx: &mut Cx) {
+    spryte_input(self, &cx.ui, &cx.input);
+    spryte_ui(self, cx);
   }
 }
 
-fn cursor_cell(ui: &UiInput) -> Option<(usize, usize)> {
-  let c = ui.cursor?;
+fn cursor_cell(cursor: Option<Vec2>) -> Option<(usize, usize)> {
+  let c = cursor?;
   let (x, y) = ((c.x - CANVAS_X) / CELL, (c.y - CANVAS_Y) / CELL);
   (x >= 0.0 && y >= 0.0 && x < GRID as f32 && y < GRID as f32).then_some((x as usize, y as usize))
 }
@@ -274,45 +269,38 @@ const ID_UP: &str = "sp_up";
 const ID_DOWN: &str = "sp_down";
 const LIST_ROWS: usize = 24;
 
-fn spryte_input(
-  mut sp: ResMut<Spryte>,
-  ui: Res<UiInput>,
-  keys: Res<ButtonInput<KeyCode>>,
-  mouse: Res<ButtonInput<MouseButton>>,
-  scroll: Res<AccumulatedMouseScroll>,
-  mut kb: MessageReader<KeyboardInput>
-) {
-  let sp = &mut *sp;
-  if mouse.just_pressed(MouseButton::Left) {
+fn spryte_input(sp: &mut SpriteEditor, ui: &Ui, input: &Input) {
+  let (keys, mouse, scroll) = (&input.keys, &input.mouse, input.scroll);
+  if mouse.pressed(MouseButton::Left) {
     sp.name_field.focused = ui.clicked == Some(ui_id(ID_NAME, 0));
   }
-  if sp.name_field.handle(&mut kb, |c| c.is_alphanumeric() || " _-()".contains(c)) {
+  if sp.name_field.handle(input, |c| c.is_alphanumeric() || " _-()".contains(c)) {
     let name = sp.name_field.text.clone();
     if !name.is_empty() {
       sp.save(&name);
     }
   }
   let typing = sp.name_field.focused;
-  let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+  let ctrl = keys.held(KeyCode::ControlLeft) || keys.held(KeyCode::ControlRight);
   if !typing {
     for (i, k) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3].into_iter().enumerate() {
-      if keys.just_pressed(k) {
+      if keys.pressed(k) {
         sp.color = PALETTE[i].0;
       }
     }
     let tool_keys = [(KeyCode::KeyQ, Tool::Pencil), (KeyCode::KeyR, Tool::Rect), (KeyCode::KeyM, Tool::Move), (KeyCode::KeyC, Tool::Copy), (KeyCode::KeyF, Tool::Fill)];
     for (k, t) in tool_keys {
-      if keys.just_pressed(k) && !ctrl {
+      if keys.pressed(k) && !ctrl {
         sp.select_tool(t);
       }
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.pressed(KeyCode::Escape) {
       sp.cancel_tool();
     }
-    if keys.just_pressed(KeyCode::KeyU) || (ctrl && keys.just_pressed(KeyCode::KeyZ)) {
+    if keys.pressed(KeyCode::KeyU) || (ctrl && keys.pressed(KeyCode::KeyZ)) {
       sp.undo();
     }
-    if ctrl && keys.just_pressed(KeyCode::KeyS) {
+    if ctrl && keys.pressed(KeyCode::KeyS) {
       let name = sp.file.clone().unwrap_or_else(|| sp.name_field.text.clone());
       if name.is_empty() {
         sp.status = "type a file name first".into();
@@ -363,15 +351,15 @@ fn spryte_input(
       }
     }
   }
-  if let Some(c) = ui.cursor
+  if let Some(c) = input.cursor
     && c.x > 760.0
-    && scroll.delta.y != 0.0
+    && scroll.y != 0.0
   {
-    sp.list_scroll = if scroll.delta.y > 0.0 { sp.list_scroll.saturating_sub(3) } else { sp.list_scroll + 3 };
+    sp.list_scroll = if scroll.y > 0.0 { sp.list_scroll.saturating_sub(3) } else { sp.list_scroll + 3 };
   }
   // Canvas.
-  let cell = cursor_cell(&ui);
-  if mouse.just_pressed(MouseButton::Left) && ui.hovered.is_none() && cell.is_some() {
+  let cell = cursor_cell(input.cursor);
+  if mouse.pressed(MouseButton::Left) && ui.hovered.is_none() && cell.is_some() {
     sp.painting = true;
     let (x, y) = cell.unwrap();
     match sp.tool {
@@ -394,7 +382,7 @@ fn spryte_input(
         None => sp.sel = Some(((x, y), (x, y)))
       }
     }
-  } else if sp.painting && mouse.pressed(MouseButton::Left) {
+  } else if sp.painting && mouse.held(MouseButton::Left) {
     if let Some((x, y)) = cell {
       match sp.tool {
         Tool::Pencil => {
@@ -421,7 +409,7 @@ fn spryte_input(
       }
     }
   }
-  if mouse.just_released(MouseButton::Left) && sp.painting {
+  if mouse.released(MouseButton::Left) && sp.painting {
     sp.painting = false;
     match sp.tool {
       Tool::Rect => sp.commit_rect(),
@@ -436,11 +424,11 @@ fn spryte_input(
     }
   }
   if sp.tool == Tool::Pencil
-    && mouse.pressed(MouseButton::Right)
+    && mouse.held(MouseButton::Right)
     && let Some((x, y)) = cell
     && sp.pixels[y][x] != Px::Clear
   {
-    if mouse.just_pressed(MouseButton::Right) {
+    if mouse.pressed(MouseButton::Right) {
       sp.snapshot();
     }
     sp.pixels[y][x] = Px::Clear;
@@ -462,7 +450,8 @@ fn px_color(p: Px, x: usize, y: usize) -> Color {
   }
 }
 
-fn spryte_ui(sp: Res<Spryte>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut window: Single<&mut Window>) {
+fn spryte_ui(sp: &SpriteEditor, cx: &mut Cx) {
+  let ui = &cx.ui;
   // Compose what's displayed: pixels + floating selection + rect preview.
   let mut shown = sp.pixels;
   let mut float_border: Option<(i32, i32, i32, i32)> = None;
@@ -540,14 +529,14 @@ fn spryte_ui(sp: Res<Spryte>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut wi
       .absolute(Inset { left: Some(side_x), top: Some(CANVAS_Y), ..Default::default() })
       .gap(8.0)
       .child(Node::text("Colours", 13.0, Color::srgb(0.73, 0.73, 0.73)))
-      .children(PALETTE.iter().enumerate().map(|(i, (c, l))| button(id_color(i), l, *c == sp.color, &ui)))
+      .children(PALETTE.iter().enumerate().map(|(i, (c, l))| button(ui, id_color(i), l, *c == sp.color)))
       .child(Node::text("Tools", 13.0, Color::srgb(0.73, 0.73, 0.73)))
-      .children(TOOLS.iter().enumerate().map(|(i, (t, l))| button(id_tool(i), l, *t == sp.tool, &ui)))
+      .children(TOOLS.iter().enumerate().map(|(i, (t, l))| button(ui, id_tool(i), l, *t == sp.tool)))
       .child(Node::text("Preview (in-game colours)", 13.0, Color::srgb(0.73, 0.73, 0.73)))
       .child(Node::row().gap(8.0).child(preview(2.0, Color::srgb(0.05, 0.05, 0.08))).child(preview(2.0, Color::srgb(0.3, 0.45, 0.3))))
       .child(Node::text("File name", 13.0, Color::srgb(0.73, 0.73, 0.73)))
       .child(sp.name_field.node(ui_id(ID_NAME, 0), "(name)", 200.0))
-      .child(Node::row().gap(4.0).child(button(ui_id(ID_NEW, 0), "New", false, &ui)).child(button(ui_id(ID_SAVE, 0), "Save", false, &ui)))
+      .child(Node::row().gap(4.0).child(button(ui, ui_id(ID_NEW, 0), "New", false)).child(button(ui, ui_id(ID_SAVE, 0), "Save", false)))
       .child(Node::text(
         format!("{}{}", sp.file.as_deref().unwrap_or("untitled"), if sp.dirty { " *" } else { "" }),
         13.0,
@@ -568,8 +557,8 @@ fn spryte_ui(sp: Res<Spryte>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut wi
         .gap(6.0)
         .align(Align::Center)
         .child(Node::text(format!("Sprites ({})", files.len()), 13.0, Color::srgb(0.73, 0.73, 0.73)))
-        .child(button(ui_id(ID_UP, 0), "^", false, &ui))
-        .child(button(ui_id(ID_DOWN, 0), "v", false, &ui))
+        .child(button(ui, ui_id(ID_UP, 0), "^", false))
+        .child(button(ui, ui_id(ID_DOWN, 0), "v", false))
     );
   for (i, name) in files.iter().enumerate().skip(sp.list_scroll).take(LIST_ROWS) {
     let id = id_file(i);
@@ -599,9 +588,5 @@ fn spryte_ui(sp: Res<Spryte>, ui: Res<UiInput>, mut tree: ResMut<UiTree>, mut wi
         Color::srgb(0.6, 0.6, 0.6)
       ))
   );
-  tree.push(root);
-  let title = format!("Spryte — {}", sp.file.as_deref().unwrap_or("untitled"));
-  if window.title != title {
-    window.title = title;
-  }
+  cx.ui.push(root);
 }

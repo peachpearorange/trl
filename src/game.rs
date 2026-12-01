@@ -154,8 +154,6 @@ impl App for Game {
     if w.clock.mode == TimeMode::RealTime && cx.frame - self.last_sim >= RENDER_FRAMES_PER_SIM_STEP as u64 {
       w.clock.time += 1;
     }
-    w.reindex();
-    w.update_fov();
     let hover = view.pick(cx.size, cx.input.cursor);
 
     let menu_was_open = !matches!(self.menu, Menu::None);
@@ -242,5 +240,35 @@ mod tests {
     combat::world_step(w);
     assert!(matches!(w.objects.get(rat).map(|o| &o.kind), Some(crate::entities::Kind::Corpse)));
     assert!(w.objects.iter().any(|(_, o)| matches!(o.kind, crate::entities::Kind::Item(crate::level::Item::GoldCoin))));
+  }
+
+  /// CPU cost of whole frames (sim + view + HUD), walking around, without a GPU.
+  #[test]
+  fn frame_cpu_time() {
+    use crate::engine::{Cx, gfx::Gfx, input::Input, math::Vec2, ui::Ui};
+    let mut g = Game::new();
+    g.menu = Menu::None;
+    let mut cx = Cx { input: Input::default(), dt: 1.0 / 60.0, time: 0.0, frame: 0, size: Vec2::new(1200.0, 800.0), scale: 1.0, gfx: Gfx::default(), ui: Ui::default(), quit: false };
+    let mut run = |g: &mut Game, cx: &mut Cx, frames: u32, key: Option<KeyCode>| {
+      let t = std::time::Instant::now();
+      for i in 0..frames {
+        cx.frame += 1;
+        if let Some(k) = key && i % 40 == 0 {
+          cx.input.keys.release_all();
+          cx.input.keys.press(k);
+        }
+        g.frame(cx);
+        cx.ui.layout(cx.size);
+        cx.gfx.passes.clear();
+        cx.input.end_frame();
+      }
+      t.elapsed().as_secs_f64() * 1000.0 / frames as f64
+    };
+    run(&mut g, &mut cx, 30, None);
+    let idle = run(&mut g, &mut cx, 200, None);
+    let walk = run(&mut g, &mut cx, 400, Some(KeyCode::KeyD));
+    g.world.navigate((13, 0, 0), None);
+    let planet = run(&mut g, &mut cx, 400, Some(KeyCode::KeyS));
+    println!("ms/frame: idle {idle:.2}, walking {walk:.2}, walking on Vera Spera {planet:.2}");
   }
 }
