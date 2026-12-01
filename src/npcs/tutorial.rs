@@ -1,5 +1,5 @@
 use {crate::entities::*,
-     bevy::prelude::Color};
+     crate::engine::prelude::Color};
 
 const QUEST_ID: &str = "alien_hunt";
 

@@ -1,38 +1,8 @@
 use std::{collections::HashMap, sync::OnceLock};
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
 
-#[cfg(target_arch = "wasm32")]
-#[derive(rust_embed::RustEmbed)]
-#[folder = "assets/"]
-struct EmbeddedAssets;
+pub use crate::engine::assets::load_asset_bytes;
 
-fn load_asset_bytes(relative_path: &str) -> Vec<u8> {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    let fs_path =
-      PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets").join(relative_path);
-    std::fs::read(&fs_path).unwrap_or_else(|e| {
-      panic!("load_asset_bytes: failed to read {}: {e}", fs_path.display())
-    })
-  }
-  #[cfg(target_arch = "wasm32")]
-  {
-    EmbeddedAssets::get(relative_path)
-      .unwrap_or_else(|| {
-        panic!("load_asset_bytes: embedded asset not found: {relative_path}")
-      })
-      .data
-      .into_owned()
-  }
-}
-
-use {bevy::{asset::RenderAssetUsages,
-            color::LinearRgba,
-            prelude::*,
-            render::render_resource::{Extent3d, TextureAspect, TextureDimension,
-                                      TextureFormat, TextureViewDescriptor,
-                                      TextureViewDimension}},
+use {crate::engine::prelude::*,
      image::{RgbaImage, imageops}};
 
 /// How the renderer picks a layer for a tile at a given position.
@@ -448,24 +418,15 @@ pub fn build_tileset(images: &mut Assets<Image>) -> TilesetInfo {
   }
 
   let n = current_layer as u32;
-  let mut img = Image::new(
+  // Layers are stored one after another (a vertical strip); the tilemap
+  // composer indexes them by `tileset_index`.
+  let img = Image::new(
     Extent3d { width: s, height: s, depth_or_array_layers: n },
     TextureDimension::D2,
     data,
     TextureFormat::Rgba8UnormSrgb,
     RenderAssetUsages::RENDER_WORLD
   );
-  img.texture_view_descriptor = Some(TextureViewDescriptor {
-    label: None,
-    format: None,
-    dimension: Some(TextureViewDimension::D2Array),
-    usage: None,
-    aspect: TextureAspect::All,
-    base_mip_level: 0,
-    mip_level_count: None,
-    base_array_layer: 0,
-    array_layer_count: Some(n)
-  });
   TilesetInfo { handle: images.add(img), layer_range }
 }
 

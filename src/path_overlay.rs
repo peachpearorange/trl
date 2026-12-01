@@ -7,7 +7,7 @@ use {crate::{CurrentZone, Player, TILE_SIZE,
              game_pane_rect,
              sprites::{PaletteImageCache, palette_sprite_handle},
              tile_screen_pos, world_to_level_cell},
-     bevy::prelude::*,
+     crate::engine::prelude::*,
      std::f32::consts::{FRAC_PI_2, PI}};
 
 const LINE_NS: &str = "textures/space_qud/lines N S.png";

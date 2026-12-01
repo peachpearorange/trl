@@ -106,7 +106,7 @@ pub struct QuestState {
   pub flags: HashMap<&'static str, i32>,
 }
 
-#[derive(Clone, Debug, Default, bevy::prelude::Resource)]
+#[derive(Clone, Debug, Default, crate::engine::prelude::Resource)]
 pub struct QuestLog {
   quests: HashMap<QuestId, QuestState>,
   registry: HashMap<QuestId, &'static QuestDef>,

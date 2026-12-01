@@ -1,54 +1,38 @@
-#![feature(const_trait_impl)]
-#![feature(const_precise_live_drops)]
-#[path = "entities.rs"]
-mod entities;
-#[path = "faction.rs"]
-mod faction;
-#[path = "level.rs"]
-mod level;
-#[path = "quest.rs"]
-pub mod quest;
-#[path = "sprites.rs"]
-#[allow(dead_code)]
-mod sprites;
-#[path = "tiles.rs"]
-pub mod tiles;
-#[path = "utils.rs"]
-mod utils;
+//! Level editor (dev build, F2). Paint tiles/objects/markers on a multi-z
+//! canvas, generate WFC variations (G), save/load canvases (editor_saves/) and
+//! export prefab layouts (E).
 
-pub const SPRITE_TEXELS: f32 = 20.0;
-
-use {crate::entities::Object,
-     bevy::{input::{keyboard::{Key, KeyboardInput},
-                    mouse::AccumulatedMouseScroll},
-            prelude::*,
-            sprite_render::{AlphaMode2d, TileData, TilemapChunk, TilemapChunkTileData}},
+use {crate::{engine::prelude::*,
+             entities::{self, Object},
+             sprites,
+             tiles::{Tile, TileRenderMode},
+             utils},
+     super::{TOOL_LAYER, TextField, storage},
      enum_assoc::Assoc,
      grid_2d::Grid,
-     haalka::prelude::*,
      num_enum::TryFromPrimitive,
      std::{collections::{BTreeMap, HashMap, VecDeque},
-           num::NonZeroU32,
-           path::{Path, PathBuf},
-           time::{SystemTime, UNIX_EPOCH}},
-     tiles::{Tile, TileRenderMode},
+           num::NonZeroU32},
      wfc::{RunOwn, Wave,
            overlapping::OverlappingPatterns,
            retry::{NumTimes, RetryOwn}}};
 
-const CELL: f32 = 20.0;
-const STEP: f32 = CELL;
-const INITIAL_CANVAS_W: usize = 40;
-const INITIAL_CANVAS_H: usize = 40;
-const CANVAS_ORIGIN_X: f32 = -(INITIAL_CANVAS_W as f32 * STEP) / 2.0;
-const CANVAS_ORIGIN_Y: f32 = (INITIAL_CANVAS_H as f32 * STEP) / 2.0;
-const PALETTE_COLS: usize = 4;
-const PAL_CELL: f32 = 24.0;
-const SAVE_DIR: &str = "editor_saves";
-const EDGE_BUTTON_SIZE: f32 = 18.0;
-const RESIZE_HOLD_INITIAL_DELAY: f32 = 0.25;
-const RESIZE_HOLD_REPEAT: f32 = 0.05;
-const DEFAULT_PATTERN_SIZE: u32 = 5;
+mod ui;
+pub use ui::{EditorCamera, LevelEditorPlugin};
+
+pub(super) const CELL: f32 = 20.0;
+pub(super) const STEP: f32 = CELL;
+pub(super) const INITIAL_CANVAS_W: usize = 40;
+pub(super) const INITIAL_CANVAS_H: usize = 40;
+pub(super) const CANVAS_ORIGIN_X: f32 = -(INITIAL_CANVAS_W as f32 * STEP) / 2.0;
+pub(super) const CANVAS_ORIGIN_Y: f32 = (INITIAL_CANVAS_H as f32 * STEP) / 2.0;
+pub(super) const PALETTE_COLS: usize = 4;
+pub(super) const PAL_CELL: f32 = 24.0;
+pub(super) const SAVE_DIR: &str = "editor_saves";
+pub(super) const EDGE_BUTTON_SIZE: f32 = 18.0;
+pub(super) const RESIZE_HOLD_INITIAL_DELAY: f32 = 0.25;
+pub(super) const RESIZE_HOLD_REPEAT: f32 = 0.05;
+pub(super) const DEFAULT_PATTERN_SIZE: u32 = 5;
 
 #[derive(Assoc, Clone, Copy, PartialEq, Eq, Debug, TryFromPrimitive)]
 #[repr(u8)]
@@ -138,16 +122,16 @@ impl ObjectTemplate {
   }
 }
 
-fn to_color(c: [f32; 3]) -> Color { Color::srgb(c[0], c[1], c[2]) }
+pub(super) fn to_color(c: [f32; 3]) -> Color { Color::srgb(c[0], c[1], c[2]) }
 
-fn tile_color(t: Tile) -> Color { to_color(t.color()) }
+pub(super) fn tile_color(t: Tile) -> Color { to_color(t.color()) }
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ToolMode {
+pub(super) enum ToolMode {
   Draw,
   Bucket,
   RectOutline,
@@ -158,13 +142,13 @@ enum ToolMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ClipboardMode {
+pub(super) enum ClipboardMode {
   Copy,
   Move
 }
 
 #[derive(Clone, Copy)]
-struct ClipboardSource {
+pub(super) struct ClipboardSource {
   x1: i32,
   y1: i32,
   x2: i32,
@@ -185,7 +169,7 @@ impl ClipboardSource {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EdgeSide {
+pub(super) enum EdgeSide {
   Left,
   Right,
   Top,
@@ -193,7 +177,7 @@ enum EdgeSide {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EdgeAction {
+pub(super) enum EdgeAction {
   Expand,
   Contract
 }
@@ -213,14 +197,14 @@ impl ToolMode {
 }
 
 #[derive(Clone)]
-struct ClipboardLayer {
+pub(super) struct ClipboardLayer {
   tiles: Vec<Vec<Tile>>,
   objects: Vec<Vec<Option<ObjectTemplate>>>,
   markers: Vec<Vec<Option<String>>>
 }
 
 #[derive(Clone)]
-struct Clipboard {
+pub(super) struct Clipboard {
   layers: Vec<ClipboardLayer>,
   source: ClipboardSource,
   source_z1: i32,
@@ -243,7 +227,7 @@ impl Clipboard {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
-struct CanvasLevel {
+pub(super) struct CanvasLevel {
   tiles: Vec<Vec<Tile>>,
   objects: Vec<Vec<Option<ObjectTemplate>>>,
   markers: Vec<Vec<Option<String>>>,
@@ -262,15 +246,15 @@ impl CanvasLevel {
 }
 
 #[derive(Resource)]
-struct EditorCanvas {
+pub(super) struct EditorCanvas {
   levels: BTreeMap<i32, CanvasLevel>
 }
 
 #[derive(Resource, Clone, Copy)]
-struct CurrentZ(i32);
+pub(super) struct CurrentZ(i32);
 
 #[derive(Resource)]
-struct EditorState {
+pub(super) struct EditorState {
   tool: ToolMode,
   selected_tile: Tile,
   selected_object: Option<ObjectTemplate>,
@@ -282,42 +266,42 @@ struct EditorState {
 }
 
 #[derive(Resource)]
-struct CameraZoom(f32);
+pub(super) struct CameraZoom(f32);
 
 #[derive(Resource)]
-struct PanState {
+pub(super) struct PanState {
   active: bool,
   cursor_origin: Vec2,
   camera_origin: Vec3
 }
 
 #[derive(Resource, Clone)]
-struct TileImageCache(Vec<(Handle<Image>, Color)>);
+pub(super) struct TileImageCache(Vec<(Handle<Image>, Color)>);
 
 #[derive(Clone)]
-struct ObjectVisualInfo {
+pub(super) struct ObjectVisualInfo {
   image: Option<Handle<Image>>,
   text: String,
   text_color: Color
 }
 
 #[derive(Resource)]
-struct ObjectVisualCache(Vec<ObjectVisualInfo>);
+pub(super) struct ObjectVisualCache(Vec<ObjectVisualInfo>);
 
 #[derive(Resource)]
-struct EditorTileset(sprites::TilesetInfo);
+pub(super) struct EditorTileset(sprites::TilesetInfo);
 
 #[derive(Resource)]
-struct UndoStack(Vec<(BTreeMap<i32, CanvasLevel>, CanvasGridOrigin)>);
+pub(super) struct UndoStack(Vec<(BTreeMap<i32, CanvasLevel>, CanvasGridOrigin)>);
 
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
-struct CanvasGridOrigin {
+pub(super) struct CanvasGridOrigin {
   x: i32,
   y: i32
 }
 
 #[derive(Resource)]
-struct SpawnedCanvasSize {
+pub(super) struct SpawnedCanvasSize {
   width: usize,
   height: usize,
   origin_x: i32,
@@ -330,117 +314,75 @@ struct SpawnedCanvasSize {
 // ---------------------------------------------------------------------------
 
 #[derive(Component)]
-struct CanvasCell(usize, usize);
+pub(super) struct CanvasCell(usize, usize);
 
 #[derive(Component)]
-struct CanvasObjectSprite(usize, usize);
+pub(super) struct CanvasObjectSprite(usize, usize);
 
 #[derive(Component)]
-struct CanvasObjectText(usize, usize);
+pub(super) struct CanvasObjectText(usize, usize);
 
 #[derive(Component)]
-struct OutputChunk;
+pub(super) struct OutputChunk;
 
 #[derive(Component)]
-struct DragPreview;
+pub(super) struct DragPreview;
 
-#[derive(Component)]
-struct TilePaletteBtn(Tile);
 
-#[derive(Component)]
-struct ObjectPaletteBtn(Option<ObjectTemplate>);
 
-#[derive(Component)]
-struct ControlsLabel;
 
-#[derive(Component)]
-struct TilePreviewImage;
 
-#[derive(Component)]
-struct TilePreviewText;
 
-#[derive(Component)]
-struct TilePreviewPopup;
 
-#[derive(Component)]
-struct ModeBarBtn(ToolMode);
 
-#[derive(Component)]
-struct ModeBarLabel;
 
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-struct EdgeResizeButton {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct EdgeResizeButton {
   side: EdgeSide,
   action: EdgeAction
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SaveUiAction {
+pub(super) enum SaveUiAction {
   SaveNow,
   ToggleLoadPicker,
   New
 }
 
-#[derive(Component)]
-struct SaveUiButton(SaveUiAction);
 
-#[derive(Component)]
-struct LoadPickerPanel;
 
-#[derive(Component)]
-struct LoadPickerList;
 
-#[derive(Component)]
-struct LoadPickerListItem;
 
-#[derive(Component)]
-struct LoadPickerFileButton(String);
 
 #[derive(Resource)]
-struct ResizeHoldState {
+pub(super) struct ResizeHoldState {
   active: Option<EdgeResizeButton>,
   held_for: f32,
   repeat_accum: f32
 }
 
 #[derive(Resource)]
-struct LoadPickerState {
+pub(super) struct LoadPickerState {
   open: bool,
   refresh_requested: bool
 }
 
-#[derive(Resource)]
-struct SaveNameInput {
-  text: String,
-  focused: bool
-}
+#[derive(Resource, Default)]
+pub(super) struct SaveNameInput(TextField);
+
+
+#[derive(Resource, Default)]
+pub(super) struct MarkerInput(TextField);
+
+
+
+
 
 #[derive(Component)]
-struct SaveNameInputField;
-
-#[derive(Resource)]
-struct MarkerInput {
-  text: String,
-  focused: bool
-}
-
-#[derive(Component)]
-struct MarkerInputField;
-
-#[derive(Component)]
-struct MarkerListPanel;
-
-#[derive(Component)]
-struct MarkerListContent;
-
-#[derive(Component)]
-struct MarkerListButton(usize, usize, i32);
-
-#[derive(Component)]
-struct CanvasMarkerText(usize, usize);
+pub(super) struct CanvasMarkerText(usize, usize);
 
 #[derive(Resource)]
-struct MarkerListState {
+pub(super) struct MarkerListState {
   open: bool,
   needs_refresh: bool
 }
@@ -449,16 +391,16 @@ struct MarkerListState {
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn canvas_origin() -> (f32, f32) { (CANVAS_ORIGIN_X, CANVAS_ORIGIN_Y) }
+pub(super) fn canvas_origin() -> (f32, f32) { (CANVAS_ORIGIN_X, CANVAS_ORIGIN_Y) }
 
-fn abbreviate_marker(name: &str) -> String {
+pub(super) fn abbreviate_marker(name: &str) -> String {
   name
     .chars()
     .filter(|c| !matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U'))
     .collect()
 }
 
-fn marker_color(name: &str) -> Color {
+pub(super) fn marker_color(name: &str) -> Color {
   let h = name.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
   let hue = (h % 360) as f32;
   let (s, l): (f32, f32) = (0.75, 0.65);
@@ -668,14 +610,14 @@ impl EditorCanvas {
   }
 }
 
-fn world_to_grid_unbounded(cursor: Vec2) -> (i32, i32) {
+pub(super) fn world_to_grid_unbounded(cursor: Vec2) -> (i32, i32) {
   let (ox, oy) = canvas_origin();
   let gx = ((cursor.x - ox + CELL / 2.0) / STEP).floor() as i32;
   let gy = ((oy - cursor.y + CELL / 2.0) / STEP).floor() as i32;
   (gx, gy)
 }
 
-fn world_to_grid(
+pub(super) fn world_to_grid(
   cursor: Vec2,
   canvas: &EditorCanvas,
   origin: CanvasGridOrigin
@@ -694,23 +636,23 @@ fn world_to_grid(
   }
 }
 
-fn grid_to_world(gx: usize, gy: usize, origin: CanvasGridOrigin) -> Vec2 {
+pub(super) fn grid_to_world(gx: usize, gy: usize, origin: CanvasGridOrigin) -> Vec2 {
   let (ox, oy) = canvas_origin();
   let grid_x = origin.x + gx as i32;
   let grid_y = origin.y + gy as i32;
   Vec2::new(ox + grid_x as f32 * STEP, oy - grid_y as f32 * STEP)
 }
 
-fn grid_coord_to_world(gx: i32, gy: i32) -> Vec2 {
+pub(super) fn grid_coord_to_world(gx: i32, gy: i32) -> Vec2 {
   let (ox, oy) = canvas_origin();
   Vec2::new(ox + gx as f32 * STEP, oy - gy as f32 * STEP)
 }
 
-fn grid_to_index(gx: i32, gy: i32, origin: CanvasGridOrigin) -> (usize, usize) {
+pub(super) fn grid_to_index(gx: i32, gy: i32, origin: CanvasGridOrigin) -> (usize, usize) {
   ((gx - origin.x) as usize, (gy - origin.y) as usize)
 }
 
-fn grid_coord_to_canvas_index(
+pub(super) fn grid_coord_to_canvas_index(
   gx: i32,
   gy: i32,
   origin: CanvasGridOrigin,
@@ -726,7 +668,7 @@ fn grid_coord_to_canvas_index(
   }
 }
 
-fn edge_button_label(side: EdgeSide, action: EdgeAction) -> &'static str {
+pub(super) fn edge_button_label(side: EdgeSide, action: EdgeAction) -> &'static str {
   match (side, action) {
     (EdgeSide::Left, EdgeAction::Expand) => "<",
     (EdgeSide::Left, EdgeAction::Contract) => ">",
@@ -739,27 +681,27 @@ fn edge_button_label(side: EdgeSide, action: EdgeAction) -> &'static str {
   }
 }
 
-fn cursor_world(
+pub(super) fn cursor_world(
   windows: &Query<&Window>,
-  camera_q: &Query<(&Camera, &GlobalTransform)>
+  camera_q: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>
 ) -> Option<Vec2> {
   let window = windows.single().ok()?;
   let (camera, cam_tf) = camera_q.single().ok()?;
   window.cursor_position().and_then(|p| camera.viewport_to_world_2d(cam_tf, p).ok())
 }
 
-fn selection_rect(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
+pub(super) fn selection_rect(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
   (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
 }
 
-fn push_undo(canvas: &EditorCanvas, origin: CanvasGridOrigin, undo: &mut UndoStack) {
+pub(super) fn push_undo(canvas: &EditorCanvas, origin: CanvasGridOrigin, undo: &mut UndoStack) {
   undo.0.push((canvas.levels.clone(), origin));
   if undo.0.len() > 50 {
     undo.0.remove(0);
   }
 }
 
-fn flood_fill_same_tile_type(
+pub(super) fn flood_fill_same_tile_type(
   canvas: &mut EditorCanvas,
   sx: usize,
   sy: usize,
@@ -808,7 +750,7 @@ fn flood_fill_same_tile_type(
   }
 }
 
-fn build_tile_cache(
+pub(super) fn build_tile_cache(
   palette_cache: &mut sprites::PaletteImageCache,
   images: &mut Assets<Image>
 ) -> TileImageCache {
@@ -842,7 +784,7 @@ fn build_tile_cache(
   TileImageCache(entries)
 }
 
-fn build_object_visual_cache(
+pub(super) fn build_object_visual_cache(
   palette_cache: &mut sprites::PaletteImageCache,
   images: &mut Assets<Image>
 ) -> ObjectVisualCache {
@@ -871,7 +813,7 @@ fn build_object_visual_cache(
 // Setup
 // ---------------------------------------------------------------------------
 
-fn spawn_canvas_cells(
+pub(super) fn spawn_canvas_cells(
   commands: &mut Commands,
   canvas: &EditorCanvas,
   z: i32,
@@ -932,6 +874,7 @@ fn spawn_canvas_cells(
             ..default()
           },
           Transform::from_xyz(w.x, w.y, 0.0),
+          RenderLayers::layer(TOOL_LAYER),
           CanvasCell(x, y)
         ))
         .with_children(|parent| {
@@ -967,361 +910,18 @@ fn spawn_canvas_cells(
   }
 }
 
-fn static_text(t: impl Into<String>, size: f32, color: Color) -> El<Text> {
-  El::<Text>::new()
-    .text(Text::new(t))
-    .text_font(TextFont { font_size: size, ..default() })
-    .text_color(TextColor(color))
-}
-
-fn edge_btn(side: EdgeSide, action: EdgeAction) -> El<Node> {
-  let color = if action == EdgeAction::Expand {
-    Color::srgba(0.15, 0.22, 0.16, 0.95)
-  } else {
-    Color::srgba(0.22, 0.15, 0.15, 0.95)
-  };
-  El::<Node>::new()
-    .with_node(|mut n| {
-      n.width = Val::Px(EDGE_BUTTON_SIZE);
-      n.height = Val::Px(EDGE_BUTTON_SIZE);
-      n.justify_content = JustifyContent::Center;
-      n.align_items = AlignItems::Center;
-    })
-    .background_color(BackgroundColor(color))
-    .insert(Button)
-    .insert(EdgeResizeButton { side, action })
-    .child(static_text(
-      edge_button_label(side, action),
-      12.0,
-      Color::srgb(0.95, 0.95, 0.95)
-    ))
-}
-
-fn edge_row(label: &str, side: EdgeSide) -> Row<Node> {
-  Row::<Node>::new()
-    .with_node(|mut n| {
-      n.align_items = AlignItems::Center;
-      n.column_gap = Val::Px(4.0);
-    })
-    .item(static_text(label.to_string(), 11.0, Color::srgb(0.8, 0.8, 0.8)))
-    .item(edge_btn(side, EdgeAction::Expand))
-    .item(edge_btn(side, EdgeAction::Contract))
-}
-
-fn save_load_section() -> Column<Node> {
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.row_gap = Val::Px(2.0);
-      n.margin = UiRect::bottom(Val::Px(4.0));
-    })
-    .item(
-      El::<Node>::new()
-        .with_node(|mut n| {
-          n.width = Val::Px(92.0);
-          n.height = Val::Px(18.0);
-          n.padding = UiRect::horizontal(Val::Px(4.0));
-          n.align_items = AlignItems::Center;
-        })
-        .background_color(BackgroundColor(Color::srgba(0.1, 0.1, 0.12, 0.95)))
-        .insert(Button)
-        .insert(SaveNameInputField)
-        .child(static_text("", 10.0, Color::srgb(0.9, 0.9, 0.8)))
-    )
-    .item(
-      Row::<Node>::new()
-        .with_node(|mut n| {
-          n.column_gap = Val::Px(4.0);
-        })
-        .item(
-          El::<Node>::new()
-            .with_node(|mut n| {
-              n.width = Val::Px(44.0);
-              n.height = Val::Px(20.0);
-              n.justify_content = JustifyContent::Center;
-              n.align_items = AlignItems::Center;
-            })
-            .background_color(BackgroundColor(Color::srgba(0.14, 0.2, 0.26, 0.95)))
-            .insert(Button)
-            .insert(SaveUiButton(SaveUiAction::SaveNow))
-            .child(static_text("Save", 10.0, Color::srgb(0.95, 0.95, 0.95)))
-        )
-        .item(
-          El::<Node>::new()
-            .with_node(|mut n| {
-              n.width = Val::Px(44.0);
-              n.height = Val::Px(20.0);
-              n.justify_content = JustifyContent::Center;
-              n.align_items = AlignItems::Center;
-            })
-            .background_color(BackgroundColor(Color::srgba(0.2, 0.18, 0.12, 0.95)))
-            .insert(Button)
-            .insert(SaveUiButton(SaveUiAction::ToggleLoadPicker))
-            .child(static_text("Load", 10.0, Color::srgb(0.95, 0.95, 0.95)))
-        )
-        .item(
-          El::<Node>::new()
-            .with_node(|mut n| {
-              n.width = Val::Px(44.0);
-              n.height = Val::Px(20.0);
-              n.justify_content = JustifyContent::Center;
-              n.align_items = AlignItems::Center;
-            })
-            .background_color(BackgroundColor(Color::srgba(0.18, 0.12, 0.2, 0.95)))
-            .insert(Button)
-            .insert(SaveUiButton(SaveUiAction::New))
-            .child(static_text("New", 10.0, Color::srgb(0.95, 0.95, 0.95)))
-        )
-    )
-}
-
-fn edge_resize_panel() -> Column<Node> {
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.position_type = PositionType::Absolute;
-      n.right = Val::Px(12.0);
-      n.top = Val::Px(12.0);
-      n.row_gap = Val::Px(4.0);
-      n.padding = UiRect::all(Val::Px(6.0));
-    })
-    .background_color(BackgroundColor(Color::srgba(0.08, 0.08, 0.1, 0.92)))
-    .item(save_load_section())
-    .item(edge_row("L", EdgeSide::Left))
-    .item(edge_row("R", EdgeSide::Right))
-    .item(edge_row("T", EdgeSide::Top))
-    .item(edge_row("B", EdgeSide::Bottom))
-}
-
-fn load_picker_panel() -> Column<Node> {
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.position_type = PositionType::Absolute;
-      n.right = Val::Px(12.0);
-      n.top = Val::Px(150.0);
-      n.width = Val::Px(260.0);
-      n.max_height = Val::Px(300.0);
-      n.row_gap = Val::Px(4.0);
-      n.padding = UiRect::all(Val::Px(6.0));
-      n.display = Display::None;
-    })
-    .background_color(BackgroundColor(Color::srgba(0.06, 0.06, 0.08, 0.95)))
-    .insert(LoadPickerPanel)
-    .item(static_text("editor_saves", 11.0, Color::srgb(0.85, 0.85, 0.7)))
-    .item(
-      Column::<Node>::new()
-        .with_node(|mut n| {
-          n.row_gap = Val::Px(2.0);
-          n.overflow = Overflow::scroll_y();
-        })
-        .insert(LoadPickerList)
-    )
-}
-
-fn marker_list_panel_el() -> Column<Node> {
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.position_type = PositionType::Absolute;
-      n.right = Val::Px(12.0);
-      n.bottom = Val::Px(40.0);
-      n.width = Val::Px(220.0);
-      n.max_height = Val::Px(300.0);
-      n.row_gap = Val::Px(4.0);
-      n.padding = UiRect::all(Val::Px(6.0));
-      n.display = Display::None;
-      n.overflow = Overflow::scroll_y();
-    })
-    .background_color(BackgroundColor(Color::srgba(0.06, 0.08, 0.12, 0.95)))
-    .insert(MarkerListPanel)
-    .item(static_text("Markers [K]", 11.0, Color::srgb(0.3, 0.9, 1.0)))
-    .item(
-      Column::<Node>::new()
-        .with_node(|mut n| {
-          n.row_gap = Val::Px(2.0);
-        })
-        .insert(MarkerListContent)
-    )
-}
-
-fn tile_palette_btn(tile: Tile, tile_cache: &TileImageCache) -> El<Node> {
-  let (ref img_h, color) = tile_cache.0[tile as u16 as usize];
-  let has_texture = *img_h != Handle::default();
-  let el = El::<Node>::new()
-    .with_node(|mut n| {
-      n.width = Val::Px(PAL_CELL);
-      n.height = Val::Px(PAL_CELL);
-      n.border = UiRect::all(Val::Px(1.0));
-    })
-    .border_color(BorderColor::all(Color::srgba(0.3, 0.3, 0.3, 1.0)))
-    .background_color(BackgroundColor(if has_texture { Color::BLACK } else { color }))
-    .insert(Button)
-    .insert(TilePaletteBtn(tile));
-  if has_texture {
-    el.child(
-      El::<Node>::new()
-        .with_node(|mut n| {
-          n.width = Val::Percent(100.0);
-          n.height = Val::Percent(100.0);
-        })
-        .insert(ImageNode::new(img_h.clone()))
-    )
-  } else {
-    el
-  }
-}
-
-fn object_palette_btn(obj: Option<ObjectTemplate>) -> El<Node> {
-  let label = obj.map(|t| t.label()).unwrap_or("none");
-  El::<Node>::new()
-    .with_node(|mut n| {
-      n.padding = UiRect::axes(Val::Px(4.0), Val::Px(1.0));
-      n.border = UiRect::all(Val::Px(1.0));
-    })
-    .border_color(BorderColor::all(Color::srgba(0.3, 0.3, 0.3, 1.0)))
-    .background_color(BackgroundColor(Color::srgba(0.15, 0.15, 0.2, 1.0)))
-    .insert(Button)
-    .insert(ObjectPaletteBtn(obj))
-    .child(static_text(label, 11.0, Color::srgb(0.8, 0.8, 0.8)))
-}
-
-fn mode_bar_btn(mode: ToolMode, label: &str) -> El<Node> {
-  El::<Node>::new()
-    .with_node(|mut n| {
-      n.padding = UiRect::axes(Val::Px(10.0), Val::Px(4.0));
-    })
-    .background_color(BackgroundColor(Color::srgba(0.15, 0.15, 0.2, 0.9)))
-    .insert(ModeBarBtn(mode))
-    .child(
-      static_text(label.to_string(), 14.0, Color::srgb(0.5, 0.5, 0.5))
-        .insert(ModeBarLabel)
-    )
-}
-
-fn sidebar_el(tile_cache: &TileImageCache) -> Column<Node> {
-  let tile_btns: Vec<_> = Tile::all().map(|t| tile_palette_btn(t, tile_cache)).collect();
-  let obj_entries: Vec<_> =
-    std::iter::once(None).chain(ObjectTemplate::all().map(Some)).collect();
-
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.width = Val::Px(PAL_CELL * PALETTE_COLS as f32 + 16.0);
-      n.height = Val::Percent(100.0);
-      n.padding = UiRect::all(Val::Px(4.0));
-      n.overflow = Overflow::scroll_y();
-    })
-    .item(static_text("Tiles", 12.0, Color::srgb(0.9, 0.9, 0.5)).with_node(|mut n| {
-      n.margin = UiRect::bottom(Val::Px(4.0));
-    }))
-    .item(
-      Row::<Node>::new()
-        .with_node(|mut n| {
-          n.flex_wrap = FlexWrap::Wrap;
-        })
-        .items(tile_btns)
-    )
-    .item(static_text("Objects", 12.0, Color::srgb(0.5, 0.9, 0.5)).with_node(|mut n| {
-      n.margin = UiRect::vertical(Val::Px(6.0));
-    }))
-    .item(Column::<Node>::new().items(obj_entries.into_iter().map(object_palette_btn)))
-    .item(static_text("Markers", 12.0, Color::srgb(0.3, 0.9, 1.0)).with_node(|mut n| {
-      n.margin = UiRect::vertical(Val::Px(6.0));
-    }))
-    .item(
-      El::<Node>::new()
-        .with_node(|mut n| {
-          n.padding = UiRect::axes(Val::Px(4.0), Val::Px(2.0));
-          n.border = UiRect::all(Val::Px(1.0));
-          n.min_height = Val::Px(18.0);
-        })
-        .border_color(BorderColor::all(Color::srgba(0.3, 0.3, 0.3, 1.0)))
-        .background_color(BackgroundColor(Color::srgba(0.1, 0.1, 0.12, 0.95)))
-        .insert(Button)
-        .insert(MarkerInputField)
-        .child(static_text("(type name)", 10.0, Color::srgb(0.5, 0.5, 0.5)))
-    )
-}
-
-fn tile_preview_popup_el() -> Column<Node> {
-  Column::<Node>::new()
-    .with_node(|mut n| {
-      n.position_type = PositionType::Absolute;
-      n.left = Val::Px(PAL_CELL * PALETTE_COLS as f32 + 24.0);
-      n.top = Val::Px(8.0);
-      n.align_items = AlignItems::Center;
-      n.padding = UiRect::all(Val::Px(6.0));
-      n.display = Display::None;
-    })
-    .background_color(BackgroundColor(Color::srgba(0.1, 0.1, 0.12, 0.95)))
-    .insert(TilePreviewPopup)
-    .item(
-      El::<Node>::new()
-        .with_node(|mut n| {
-          n.width = Val::Px(160.0);
-          n.height = Val::Px(160.0);
-        })
-        .background_color(BackgroundColor(Color::BLACK))
-        .insert(ImageNode::new(Handle::default()))
-        .insert(TilePreviewImage)
-    )
-    .item(
-      static_text("", 18.0, Color::srgb(0.9, 0.9, 0.9))
-        .with_node(|mut n| {
-          n.margin = UiRect::top(Val::Px(6.0));
-        })
-        .insert(TilePreviewText)
-    )
-}
-
-fn mode_bar_el() -> Row<Node> {
-  let modes = [
-    (ToolMode::Draw, "[D]raw"),
-    (ToolMode::Bucket, "[B]ucket"),
-    (ToolMode::RectOutline, "[R]ect"),
-    (ToolMode::RectFill, "[F]ill"),
-    (ToolMode::Copy, "[C]opy"),
-    (ToolMode::Move, "[M]ove"),
-    (ToolMode::Paste, "[Paste]")
-  ];
-  Row::<Node>::new()
-    .with_node(|mut n| {
-      n.position_type = PositionType::Absolute;
-      n.bottom = Val::Px(0.0);
-      n.left = Val::Px(0.0);
-      n.width = Val::Percent(100.0);
-      n.justify_content = JustifyContent::Center;
-      n.align_items = AlignItems::Center;
-      n.padding = UiRect::all(Val::Px(6.0));
-      n.column_gap = Val::Px(4.0);
-    })
-    .items(modes.map(|(mode, label)| mode_bar_btn(mode, label)))
-    .item(El::<Node>::new().with_node(|mut n| {
-      n.width = Val::Px(20.0);
-    }))
-    .item(static_text("", 13.0, Color::srgb(0.6, 0.6, 0.5)).insert(ControlsLabel))
-}
-
-fn build_editor_ui(tile_cache: &TileImageCache) -> impl Element {
-  Stack::<Node>::new()
-    .with_node(|mut n| {
-      n.width = Val::Vw(100.0);
-      n.height = Val::Vh(100.0);
-      n.position_type = PositionType::Absolute;
-      n.left = Val::Px(0.0);
-      n.top = Val::Px(0.0);
-    })
-    .layer(sidebar_el(tile_cache))
-    .layer(tile_preview_popup_el())
-    .layer(mode_bar_el())
-    .layer(edge_resize_panel())
-    .layer(load_picker_panel())
-    .layer(marker_list_panel_el())
-}
-
-fn setup(
+pub(super) fn setup(
   mut commands: Commands,
   canvas: Res<EditorCanvas>,
   mut palette_cache: ResMut<sprites::PaletteImageCache>,
   mut images: ResMut<Assets<Image>>
 ) {
-  commands.spawn(Camera2d);
+  commands.spawn((
+    Camera2d,
+    EditorCamera,
+    Camera { is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.08, 0.08, 0.1)), ..default() },
+    RenderLayers::layer(TOOL_LAYER)
+  ));
 
   let tile_cache = build_tile_cache(&mut palette_cache, &mut images);
   let object_visuals = build_object_visual_cache(&mut palette_cache, &mut images);
@@ -1345,19 +945,14 @@ fn setup(
   commands.insert_resource(object_visuals);
 }
 
-fn spawn_editor_ui(world: &mut World) {
-  let tile_cache = world.resource::<TileImageCache>().clone();
-  build_editor_ui(&tile_cache).spawn(world);
-}
-
 // ---------------------------------------------------------------------------
 // Camera: RMB pan
 // ---------------------------------------------------------------------------
 
-fn camera_pan(
+pub(super) fn camera_pan(
   mouse: Res<ButtonInput<MouseButton>>,
   window: Single<&Window>,
-  mut camera_tf: Single<&mut Transform, With<Camera2d>>,
+  mut camera_tf: Single<&mut Transform, With<EditorCamera>>,
   mut pan: ResMut<PanState>
 ) {
   if let Some(cursor_pos) = window.cursor_position() {
@@ -1381,11 +976,11 @@ fn camera_pan(
 // Camera: scroll wheel zoom
 // ---------------------------------------------------------------------------
 
-fn camera_zoom(
+pub(super) fn camera_zoom(
   scroll: Res<AccumulatedMouseScroll>,
   mouse: Res<ButtonInput<MouseButton>>,
   window: Single<&Window>,
-  mut camera_q: Single<(&Camera, &GlobalTransform, &mut Transform), With<Camera2d>>,
+  mut camera_q: Single<(&Camera, &GlobalTransform, &mut Transform), With<EditorCamera>>,
   mut zoom: ResMut<CameraZoom>,
   mut canvas: ResMut<EditorCanvas>,
   mut current_z: ResMut<CurrentZ>
@@ -1419,141 +1014,17 @@ fn camera_zoom(
 // UI palette interaction
 // ---------------------------------------------------------------------------
 
-fn ui_tile_palette(
-  interaction_q: Query<(&Interaction, &TilePaletteBtn), Changed<Interaction>>,
-  mut state: ResMut<EditorState>
-) {
-  for (interaction, btn) in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      state.selected_tile = btn.0;
-    }
-  }
-}
-
-fn ui_tile_highlight(
-  state: Res<EditorState>,
-  mut btn_q: Query<(&TilePaletteBtn, &mut BorderColor)>
-) {
-  if state.is_changed() {
-    for (btn, mut border) in &mut btn_q {
-      *border = BorderColor::all(if btn.0 == state.selected_tile {
-        Color::srgb(1.0, 1.0, 0.0)
-      } else {
-        Color::srgba(0.3, 0.3, 0.3, 1.0)
-      });
-    }
-  }
-}
-
-fn ui_object_palette(
-  interaction_q: Query<(&Interaction, &ObjectPaletteBtn), Changed<Interaction>>,
-  mut state: ResMut<EditorState>
-) {
-  for (interaction, btn) in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      state.selected_object = btn.0;
-    }
-  }
-}
-
-fn ui_object_highlight(
-  state: Res<EditorState>,
-  mut btn_q: Query<(&ObjectPaletteBtn, &mut BorderColor)>
-) {
-  if state.is_changed() {
-    for (btn, mut border) in &mut btn_q {
-      *border = BorderColor::all(if btn.0 == state.selected_object {
-        Color::srgb(0.0, 1.0, 0.5)
-      } else {
-        Color::srgba(0.0, 0.0, 0.0, 0.0)
-      });
-    }
-  }
-}
-
-fn update_tile_preview(
-  palette_q: Query<(&Interaction, &TilePaletteBtn)>,
-  tile_cache: Res<TileImageCache>,
-  mut preview_img: Single<(&mut ImageNode, &mut BackgroundColor), With<TilePreviewImage>>,
-  mut preview_text: Single<&mut Text, With<TilePreviewText>>,
-  mut popup_node: Single<&mut Node, With<TilePreviewPopup>>
-) {
-  let hovered = palette_q
-    .iter()
-    .find(|(i, _)| **i == Interaction::Hovered || **i == Interaction::Pressed);
-  if let Some((_, btn)) = hovered {
-    let (ref img_h, color) = tile_cache.0[btn.0 as u16 as usize];
-    let (ref mut img_node, ref mut img_bg) = *preview_img;
-    let has_texture = *img_h != Handle::default();
-    if has_texture {
-      img_node.image = img_h.clone();
-      img_bg.0 = Color::BLACK;
-    } else {
-      img_node.image = Handle::default();
-      img_bg.0 = color;
-    }
-    preview_text.0 = btn.0.name().to_string();
-    popup_node.display = Display::Flex;
-  } else {
-    popup_node.display = Display::None;
-  }
-}
-
-fn update_mode_bar(
-  state: Res<EditorState>,
-  marker_input: Res<MarkerInput>,
-  current_z: Res<CurrentZ>,
-  canvas: Res<EditorCanvas>,
-  btn_q: Query<(&ModeBarBtn, &Children)>,
-  mut label_q: Query<&mut TextColor, With<ModeBarLabel>>,
-  mut status_text: Single<&mut Text, With<ControlsLabel>>
-) {
-  if state.is_changed()
-    || marker_input.is_changed()
-    || current_z.is_changed()
-    || canvas.is_changed()
-  {
-    for (btn, children) in &btn_q {
-      for child in children.iter() {
-        if let Ok(mut color) = label_q.get_mut(child) {
-          color.0 = if btn.0 == state.tool {
-            Color::srgb(1.0, 1.0, 0.3)
-          } else {
-            Color::srgb(0.5, 0.5, 0.5)
-          };
-        }
-      }
-    }
-    let obj_name = state.selected_object.map(|t| t.label()).unwrap_or("none");
-    let marker_str =
-      if marker_input.text.is_empty() { "none" } else { &marker_input.text };
-    let range_str = canvas
-      .z_range()
-      .map(|(lo, hi)| format!("{lo}..{hi}"))
-      .unwrap_or_else(|| "-".into());
-    status_text.0 = format!(
-      "z:{} ({})  tile:{}  obj:{}  marker:{}  pat:{}  |  RMB+wheel:z U:undo G:gen K:markers [,./]:pat Ctrl+S/O:save/load",
-      current_z.0,
-      range_str,
-      state.selected_tile.name(),
-      obj_name,
-      marker_str,
-      state.pattern_size,
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Tool switching & object cycling
 // ---------------------------------------------------------------------------
 
-fn tool_keys(
+pub(super) fn tool_keys(
   keys: Res<ButtonInput<KeyCode>>,
   mut state: ResMut<EditorState>,
   save_name: Res<SaveNameInput>,
   marker_input: Res<MarkerInput>
 ) {
-  if !save_name.focused && !marker_input.focused {
+  if !save_name.0.focused && !marker_input.0.focused {
     if keys.just_pressed(KeyCode::KeyD) {
       state.tool = ToolMode::Draw;
       state.drag_start = None;
@@ -1605,21 +1076,21 @@ fn tool_keys(
 // Canvas interaction
 // ---------------------------------------------------------------------------
 
-fn canvas_interact(
+pub(super) fn canvas_interact(
   mouse: Res<ButtonInput<MouseButton>>,
   windows: Query<&Window>,
-  camera_q: Query<(&Camera, &GlobalTransform)>,
+  camera_q: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
   mut state: ResMut<EditorState>,
   mut canvas: ResMut<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
   current_z: Res<CurrentZ>,
   mut undo: ResMut<UndoStack>,
   pan: Res<PanState>,
-  ui_buttons: Query<&Interaction, With<Button>>,
+  ui_input: Res<UiInput>,
   marker_input: Res<MarkerInput>
 ) {
   if !pan.active
-    && !utils::any(|i: &Interaction| *i == Interaction::Pressed, ui_buttons.iter())
+    && !ui_input.over_ui
     && let Some(cursor) = cursor_world(&windows, &camera_q)
   {
     let grid_pos = world_to_grid(cursor, &canvas, *origin);
@@ -1628,7 +1099,7 @@ fn canvas_interact(
     let width = canvas.width();
     let height = canvas.height();
     let z = current_z.0;
-    let paint_marker = (!marker_input.text.is_empty()).then(|| marker_input.text.clone());
+    let paint_marker = (!marker_input.0.text.is_empty()).then(|| marker_input.0.text.clone());
 
     match state.tool {
       ToolMode::Draw => {
@@ -1833,11 +1304,11 @@ fn canvas_interact(
 // Eyedropper (Alt+click)
 // ---------------------------------------------------------------------------
 
-fn eyedropper(
+pub(super) fn eyedropper(
   mouse: Res<ButtonInput<MouseButton>>,
   keys: Res<ButtonInput<KeyCode>>,
   windows: Query<&Window>,
-  camera_q: Query<(&Camera, &GlobalTransform)>,
+  camera_q: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
   canvas: Res<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
   current_z: Res<CurrentZ>,
@@ -1853,7 +1324,7 @@ fn eyedropper(
       if let Some(lvl) = canvas.levels.get(&current_z.0) {
         state.selected_tile = lvl.tiles[gy][gx];
         state.selected_object = lvl.objects[gy][gx];
-        marker_input.text = lvl.markers[gy][gx].clone().unwrap_or_default();
+        marker_input.0.text = lvl.markers[gy][gx].clone().unwrap_or_default();
       }
     }
   }
@@ -1863,7 +1334,7 @@ fn eyedropper(
 // Copy / Cut / Paste / Undo
 // ---------------------------------------------------------------------------
 
-fn undo_key(
+pub(super) fn undo_key(
   keys: Res<ButtonInput<KeyCode>>,
   mut canvas: ResMut<EditorCanvas>,
   mut origin: ResMut<CanvasGridOrigin>,
@@ -1873,8 +1344,8 @@ fn undo_key(
   marker_input: Res<MarkerInput>
 ) {
   let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-  if !save_name.focused
-    && !marker_input.focused
+  if !save_name.0.focused
+    && !marker_input.0.focused
     && (keys.just_pressed(KeyCode::KeyU) || (ctrl && keys.just_pressed(KeyCode::KeyZ)))
   {
     if let Some((levels, undo_origin)) = undo.0.pop() {
@@ -1889,7 +1360,7 @@ fn undo_key(
 // Sync canvas tile sprites
 // ---------------------------------------------------------------------------
 
-fn ensure_canvas_entities(
+pub(super) fn ensure_canvas_entities(
   mut commands: Commands,
   canvas: Res<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
@@ -1911,7 +1382,7 @@ fn ensure_canvas_entities(
       for (entity, children) in &existing_cells {
         if let Some(children) = children {
           for child in children.iter() {
-            commands.entity(child).despawn();
+            commands.entity(*child).despawn();
           }
         }
         commands.entity(entity).despawn();
@@ -1967,7 +1438,7 @@ fn ensure_canvas_entities(
   }
 }
 
-fn clear_wfc_preview(
+pub(super) fn clear_wfc_preview(
   commands: &mut Commands,
   existing: &Query<Entity, Or<(With<OutputChunk>, With<OutputLabel>)>>
 ) {
@@ -1976,57 +1447,11 @@ fn clear_wfc_preview(
   }
 }
 
-fn resize_canvas_with_edge_buttons(
-  time: Res<Time>,
-  interaction_q: Query<(&Interaction, &EdgeResizeButton), With<Button>>,
-  mut commands: Commands,
-  existing_preview: Query<Entity, Or<(With<OutputChunk>, With<OutputLabel>)>>,
-  mut canvas: ResMut<EditorCanvas>,
-  mut origin: ResMut<CanvasGridOrigin>,
-  mut undo: ResMut<UndoStack>,
-  mut hold: ResMut<ResizeHoldState>
-) {
-  let pressed = interaction_q.iter().find_map(|(interaction, button)| {
-    (*interaction == Interaction::Pressed).then_some(*button)
-  });
-
-  if let Some(button) = pressed {
-    if hold.active != Some(button) {
-      hold.active = Some(button);
-      hold.held_for = 0.0;
-      hold.repeat_accum = 0.0;
-      push_undo(&canvas, *origin, &mut undo);
-      if button.action == EdgeAction::Expand {
-        clear_wfc_preview(&mut commands, &existing_preview);
-      }
-      canvas.resize_edge(button.side, button.action, &mut origin);
-    } else {
-      let dt = time.delta_secs();
-      hold.held_for += dt;
-      if hold.held_for >= RESIZE_HOLD_INITIAL_DELAY {
-        hold.repeat_accum += dt;
-        while hold.repeat_accum >= RESIZE_HOLD_REPEAT {
-          push_undo(&canvas, *origin, &mut undo);
-          if button.action == EdgeAction::Expand {
-            clear_wfc_preview(&mut commands, &existing_preview);
-          }
-          canvas.resize_edge(button.side, button.action, &mut origin);
-          hold.repeat_accum -= RESIZE_HOLD_REPEAT;
-        }
-      }
-    }
-  } else {
-    hold.active = None;
-    hold.held_for = 0.0;
-    hold.repeat_accum = 0.0;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Sync canvas tile sprites
 // ---------------------------------------------------------------------------
 
-fn sync_canvas_positions(
+pub(super) fn sync_canvas_positions(
   origin: Res<CanvasGridOrigin>,
   mut query: Query<(&CanvasCell, &mut Transform)>
 ) {
@@ -2039,7 +1464,7 @@ fn sync_canvas_positions(
   }
 }
 
-fn sync_canvas_sprites(
+pub(super) fn sync_canvas_sprites(
   canvas: Res<EditorCanvas>,
   current_z: Res<CurrentZ>,
   tile_cache: Res<TileImageCache>,
@@ -2063,25 +1488,19 @@ fn sync_canvas_sprites(
 // Sync object visuals
 // ---------------------------------------------------------------------------
 
-fn sync_object_visuals(
+pub(super) fn sync_object_visuals(
   canvas: Res<EditorCanvas>,
   current_z: Res<CurrentZ>,
   object_visuals: Res<ObjectVisualCache>,
-  mut queries: ParamSet<(
-    Query<(&CanvasObjectSprite, &mut Sprite, &mut Visibility)>,
-    Query<(&CanvasObjectText, &mut Text2d, &mut TextColor, &mut Visibility)>
-  )>
+  mut sprites_q: Query<(&CanvasObjectSprite, &mut Sprite, &mut Visibility), Without<CanvasObjectText>>
 ) {
   if canvas.is_changed() || current_z.is_changed() {
     let lvl = canvas.levels.get(&current_z.0);
-    for (label, mut sprite, mut visibility) in &mut queries.p0() {
+    for (label, mut sprite, mut visibility) in &mut sprites_q {
       if let Some(obj_idx) = lvl
-        .and_then(|l| {
-          l.objects.get(label.1).and_then(|row| row.get(label.0)).copied().flatten()
-        })
+        .and_then(|l| l.objects.get(label.1).and_then(|row| row.get(label.0)).copied().flatten())
         .map(|idx| idx as usize)
-        && let Some(image) =
-          object_visuals.0.get(obj_idx).and_then(|visual| visual.image.as_ref())
+        && let Some(image) = object_visuals.0.get(obj_idx).and_then(|visual| visual.image.as_ref())
       {
         sprite.image = image.clone();
         *visibility = Visibility::Visible;
@@ -2089,11 +1508,20 @@ fn sync_object_visuals(
         *visibility = Visibility::Hidden;
       }
     }
-    for (label, mut text, mut text_color, mut visibility) in &mut queries.p1() {
+  }
+}
+
+pub(super) fn sync_object_texts(
+  canvas: Res<EditorCanvas>,
+  current_z: Res<CurrentZ>,
+  object_visuals: Res<ObjectVisualCache>,
+  mut texts_q: Query<(&CanvasObjectText, &mut Text2d, &mut TextColor, &mut Visibility), Without<CanvasObjectSprite>>
+) {
+  if canvas.is_changed() || current_z.is_changed() {
+    let lvl = canvas.levels.get(&current_z.0);
+    for (label, mut text, mut text_color, mut visibility) in &mut texts_q {
       if let Some(obj_idx) = lvl
-        .and_then(|l| {
-          l.objects.get(label.1).and_then(|row| row.get(label.0)).copied().flatten()
-        })
+        .and_then(|l| l.objects.get(label.1).and_then(|row| row.get(label.0)).copied().flatten())
         .map(|idx| idx as usize)
         && let Some(visual) = object_visuals.0.get(obj_idx)
         && visual.image.is_none()
@@ -2109,7 +1537,7 @@ fn sync_object_visuals(
   }
 }
 
-fn sync_marker_visuals(
+pub(super) fn sync_marker_visuals(
   canvas: Res<EditorCanvas>,
   current_z: Res<CurrentZ>,
   mut query: Query<(&CanvasMarkerText, &mut Text2d, &mut TextColor, &mut Visibility)>
@@ -2135,7 +1563,7 @@ fn sync_marker_visuals(
 // Selection & drag preview overlays
 // ---------------------------------------------------------------------------
 
-fn spawn_drag_preview(
+pub(super) fn spawn_drag_preview(
   commands: &mut Commands,
   top_left: (i32, i32),
   width: usize,
@@ -2152,18 +1580,19 @@ fn spawn_drag_preview(
     commands.spawn((
       Sprite { color, custom_size: Some(size), ..default() },
       Transform::from_xyz(center.x, center.y, 2.0),
+      RenderLayers::layer(TOOL_LAYER),
       DragPreview
     ));
   }
 }
 
-fn update_overlays(
+pub(super) fn update_overlays(
   mut commands: Commands,
   state: Res<EditorState>,
   canvas: Res<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
   windows: Query<&Window>,
-  camera_q: Query<(&Camera, &GlobalTransform)>,
+  camera_q: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
   existing_drag: Query<Entity, With<DragPreview>>
 ) {
   for e in &existing_drag {
@@ -2214,11 +1643,11 @@ fn update_overlays(
 // WFC generation
 // ---------------------------------------------------------------------------
 
-fn encode_cell(tile: Tile, obj: Option<ObjectTemplate>) -> u16 {
+pub(super) fn encode_cell(tile: Tile, obj: Option<ObjectTemplate>) -> u16 {
   (tile as u16) | ((obj.map(|o| o as u16 + 1).unwrap_or(0)) << 8)
 }
 
-fn decode_cell(val: u16) -> (Option<Tile>, Option<ObjectTemplate>) {
+pub(super) fn decode_cell(val: u16) -> (Option<Tile>, Option<ObjectTemplate>) {
   let tile = Tile::try_from(val & 0xFF).ok();
   let obj = match val >> 8 {
     0 => None,
@@ -2228,9 +1657,9 @@ fn decode_cell(val: u16) -> (Option<Tile>, Option<ObjectTemplate>) {
 }
 
 #[derive(Component)]
-struct OutputLabel;
+pub(super) struct OutputLabel;
 
-fn generate_wfc(
+pub(super) fn generate_wfc(
   keys: Res<ButtonInput<KeyCode>>,
   canvas: Res<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
@@ -2246,8 +1675,8 @@ fn generate_wfc(
   )
 ) {
   if keys.just_pressed(KeyCode::KeyG)
-    && !save_name.focused
-    && !marker_input.focused
+    && !save_name.0.focused
+    && !marker_input.0.focused
     && let Some(lvl) = canvas.levels.get(&current_z.0)
   {
     clear_wfc_preview(&mut commands, &existing);
@@ -2349,6 +1778,7 @@ fn generate_wfc(
                     ..default()
                   },
                   Transform::from_xyz(tx, ty, 1.0),
+                  RenderLayers::layer(TOOL_LAYER),
                   OutputLabel
                 ));
               } else {
@@ -2357,6 +1787,7 @@ fn generate_wfc(
                   TextFont { font_size: 8.0, ..default() },
                   TextColor(visual.text_color),
                   Transform::from_xyz(tx, ty, 1.0),
+                  RenderLayers::layer(TOOL_LAYER),
                   OutputLabel
                 ));
               }
@@ -2369,16 +1800,18 @@ fn generate_wfc(
             chunk_size: UVec2::new(ow, oh),
             tile_display_size: UVec2::splat(CELL as u32),
             tileset: tileset.0.handle.clone(),
-            alpha_mode: AlphaMode2d::Blend
+            alpha_mode: AlphaMode2d::Blend,
+            post_process: None
           },
           TilemapChunkTileData(tile_data),
           Transform::from_xyz(output_center_x, output_center_y, 0.01),
+          RenderLayers::layer(TOOL_LAYER),
           OutputChunk
         ));
-        eprintln!("WFC generated {ow}x{oh} output (pattern_size={})", state.pattern_size);
+        crate::log_info!("WFC generated {ow}x{oh} output (pattern_size={})", state.pattern_size);
       }
       Err(_) => {
-        eprintln!("WFC generation failed after retries");
+        crate::log_info!("WFC generation failed after retries");
       }
     }
   }
@@ -2388,29 +1821,13 @@ fn generate_wfc(
 // Save / Load
 // ---------------------------------------------------------------------------
 
-fn save_timestamp() -> u128 {
-  SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-}
+pub(super) fn save_timestamp() -> u128 { crate::engine::time::unix_millis() }
 
-fn save_files() -> Vec<PathBuf> {
-  let mut files = std::fs::read_dir(SAVE_DIR)
-    .ok()
-    .into_iter()
-    .flat_map(|entries| entries.filter_map(Result::ok))
-    .map(|entry| entry.path())
-    .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("txt"))
-    .collect::<Vec<_>>();
-  files.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-  files.reverse();
-  files
-}
-
-fn save_canvas(
+pub(super) fn save_canvas(
   canvas: &EditorCanvas,
   origin: CanvasGridOrigin,
   name: &str
-) -> Option<PathBuf> {
-  let _ = std::fs::create_dir_all(SAVE_DIR);
+) -> Option<String> {
   let width = canvas.width();
   let height = canvas.height();
   let (z_min, z_max) = canvas.z_range().unwrap_or((0, 0));
@@ -2419,7 +1836,6 @@ fn save_canvas(
   } else {
     format!("{name}.txt")
   };
-  let path = PathBuf::from(SAVE_DIR).join(filename);
   let mut out =
     format!("{width} {height} {} {} ZRANGE {z_min} {z_max}\n", origin.x, origin.y);
   for (&z, lvl) in canvas.levels.iter() {
@@ -2443,18 +1859,17 @@ fn save_canvas(
       }
     }
   }
-  std::fs::write(&path, &out).ok().map(|_| path)
+  storage::write(SAVE_DIR, &filename, out.as_bytes()).map_err(|e| crate::log_error!("save failed: {e}")).ok()
 }
 
-fn load_canvas_from_file(
-  path: &Path,
+pub(super) fn load_canvas_from_file(
+  name: &str,
   canvas: &mut EditorCanvas,
   origin: &mut CanvasGridOrigin,
   current_z: &mut CurrentZ,
   undo: &mut UndoStack
 ) -> bool {
-  std::fs::read_to_string(path)
-    .ok()
+  storage::read_string(SAVE_DIR, name)
     .map(|text| {
       let (grid_section, marker_section) =
         text.split_once("MARKERS\n").map(|(a, b)| (a, Some(b))).unwrap_or((&text, None));
@@ -2559,93 +1974,7 @@ fn load_canvas_from_file(
     .is_some()
 }
 
-fn save_name_input_focus(
-  interaction_q: Query<&Interaction, (Changed<Interaction>, With<SaveNameInputField>)>,
-  mut save_name: ResMut<SaveNameInput>
-) {
-  for interaction in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      save_name.focused = true;
-    }
-  }
-}
-
-fn save_name_input_unfocus(
-  mouse: Res<ButtonInput<MouseButton>>,
-  interaction_q: Query<&Interaction, With<SaveNameInputField>>,
-  mut save_name: ResMut<SaveNameInput>
-) {
-  if mouse.just_pressed(MouseButton::Left)
-    && save_name.focused
-    && interaction_q.iter().all(|i| *i != Interaction::Pressed)
-  {
-    save_name.focused = false;
-  }
-}
-
-fn save_name_input_typing(
-  mut events: MessageReader<KeyboardInput>,
-  keys: Res<ButtonInput<KeyCode>>,
-  mut save_name: ResMut<SaveNameInput>
-) {
-  if !save_name.focused {
-    events.clear();
-  } else {
-    for event in events.read() {
-      if event.state.is_pressed() {
-        match (&event.logical_key, &event.text) {
-          (Key::Backspace, _) => {
-            save_name.text.pop();
-          }
-          (Key::Escape | Key::Enter, _) => {
-            save_name.focused = false;
-          }
-          _ if keys.pressed(KeyCode::ControlLeft)
-            || keys.pressed(KeyCode::ControlRight) => {}
-          (_, Some(ch)) => {
-            if ch.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-              save_name.text.push_str(ch);
-            }
-          }
-          _ => {}
-        }
-      }
-    }
-  }
-}
-
-fn save_name_input_display(
-  save_name: Res<SaveNameInput>,
-  field_q: Query<(Entity, &Children), With<SaveNameInputField>>,
-  mut bg_q: Query<&mut BackgroundColor, With<SaveNameInputField>>,
-  mut text_q: Query<&mut Text>
-) {
-  if save_name.is_changed() {
-    for (_entity, children) in &field_q {
-      for child in children.iter() {
-        if let Ok(mut text) = text_q.get_mut(child) {
-          let display = if save_name.text.is_empty() && !save_name.focused {
-            "(unnamed)".into()
-          } else if save_name.focused {
-            format!("{}|", save_name.text)
-          } else {
-            save_name.text.clone()
-          };
-          **text = display;
-        }
-      }
-    }
-    for mut bg in &mut bg_q {
-      *bg = if save_name.focused {
-        BackgroundColor(Color::srgba(0.15, 0.15, 0.2, 0.95))
-      } else {
-        BackgroundColor(Color::srgba(0.1, 0.1, 0.12, 0.95))
-      };
-    }
-  }
-}
-
-fn save_load_hotkeys(
+pub(super) fn save_load_hotkeys(
   keys: Res<ButtonInput<KeyCode>>,
   canvas: Res<EditorCanvas>,
   origin: Res<CanvasGridOrigin>,
@@ -2654,8 +1983,8 @@ fn save_load_hotkeys(
 ) {
   let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
   if ctrl && keys.just_pressed(KeyCode::KeyS) {
-    if let Some(path) = save_canvas(&canvas, *origin, &save_name.text) {
-      eprintln!("Saved to {}", path.display());
+    if let Some(path) = save_canvas(&canvas, *origin, &save_name.0.text) {
+      crate::log_info!("Saved to {path}");
       picker.refresh_requested = picker.open;
     }
   }
@@ -2665,119 +1994,11 @@ fn save_load_hotkeys(
   }
 }
 
-fn save_load_ui_actions(
-  interaction_q: Query<(&Interaction, &SaveUiButton), Changed<Interaction>>,
-  mut canvas: ResMut<EditorCanvas>,
-  mut origin: ResMut<CanvasGridOrigin>,
-  mut current_z: ResMut<CurrentZ>,
-  mut picker: ResMut<LoadPickerState>,
-  mut save_name: ResMut<SaveNameInput>,
-  mut undo: ResMut<UndoStack>
-) {
-  for (interaction, button) in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      match button.0 {
-        SaveUiAction::SaveNow => {
-          if let Some(path) = save_canvas(&canvas, *origin, &save_name.text) {
-            eprintln!("Saved to {}", path.display());
-            picker.refresh_requested = picker.open;
-          }
-        }
-        SaveUiAction::ToggleLoadPicker => {
-          picker.open = !picker.open;
-          picker.refresh_requested = picker.open;
-        }
-        SaveUiAction::New => {
-          push_undo(&canvas, *origin, &mut undo);
-          canvas.levels.clear();
-          canvas
-            .levels
-            .insert(0, CanvasLevel::new(INITIAL_CANVAS_W, INITIAL_CANVAS_H, Tile::Grass));
-          origin.x = 0;
-          origin.y = 0;
-          current_z.0 = 0;
-          save_name.text.clear();
-          save_name.focused = false;
-        }
-      }
-    }
-  }
-}
-
-fn load_picker_visibility(
-  picker: Res<LoadPickerState>,
-  mut node: Single<&mut Node, With<LoadPickerPanel>>
-) {
-  if picker.is_changed() {
-    node.display = if picker.open { Display::Flex } else { Display::None };
-  }
-}
-
-fn refresh_load_picker_list(
-  mut commands: Commands,
-  mut picker: ResMut<LoadPickerState>,
-  list_entity: Single<Entity, With<LoadPickerList>>,
-  existing_q: Query<Entity, With<LoadPickerListItem>>
-) {
-  if picker.refresh_requested && picker.open {
-    picker.refresh_requested = false;
-    for entity in &existing_q {
-      commands.entity(entity).despawn();
-    }
-    commands.entity(*list_entity).with_children(|parent| {
-      for path in save_files() {
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("unknown");
-        parent
-          .spawn((
-            Button,
-            Node {
-              width: Val::Percent(100.0),
-              padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
-              ..default()
-            },
-            BackgroundColor(Color::srgba(0.14, 0.14, 0.18, 0.95)),
-            LoadPickerListItem,
-            LoadPickerFileButton(path.to_string_lossy().to_string())
-          ))
-          .with_child((
-            Text::new(name),
-            TextFont { font_size: 10.0, ..default() },
-            TextColor(Color::srgb(0.9, 0.9, 0.9))
-          ));
-      }
-    });
-  }
-}
-
-fn load_picker_file_clicks(
-  interaction_q: Query<(&Interaction, &LoadPickerFileButton), Changed<Interaction>>,
-  mut canvas: ResMut<EditorCanvas>,
-  mut origin: ResMut<CanvasGridOrigin>,
-  mut current_z: ResMut<CurrentZ>,
-  mut undo: ResMut<UndoStack>,
-  mut picker: ResMut<LoadPickerState>,
-  mut save_name: ResMut<SaveNameInput>
-) {
-  for (interaction, file_btn) in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      let path = PathBuf::from(&file_btn.0);
-      if load_canvas_from_file(&path, &mut canvas, &mut origin, &mut current_z, &mut undo)
-      {
-        save_name.text =
-          path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        eprintln!("Loaded from {}", path.display());
-        picker.open = false;
-        picker.refresh_requested = false;
-      }
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Export prefab
 // ---------------------------------------------------------------------------
 
-fn export_prefab(
+pub(super) fn export_prefab(
   keys: Res<ButtonInput<KeyCode>>,
   canvas: Res<EditorCanvas>,
   current_z: Res<CurrentZ>,
@@ -2785,8 +2006,8 @@ fn export_prefab(
   marker_input: Res<MarkerInput>
 ) {
   let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-  if !save_name.focused
-    && !marker_input.focused
+  if !save_name.0.focused
+    && !marker_input.0.focused
     && keys.just_pressed(KeyCode::KeyE)
     && !ctrl
     && let Some(lvl) = canvas.levels.get(&current_z.0)
@@ -2836,9 +2057,10 @@ fn export_prefab(
     }
 
     let out = format!("{}\n{}{}", layout, assocs, markers_out);
-    let path = "editor_export.txt";
-    std::fs::write(path, &out).unwrap();
-    eprintln!("Exported to {path}");
+    match storage::write(".", "editor_export.txt", out.as_bytes()) {
+      Ok(p) => crate::log_info!("Exported to {p}"),
+      Err(e) => crate::log_error!("export failed: {e}")
+    }
   }
 }
 
@@ -2846,188 +2068,19 @@ fn export_prefab(
 // Marker input
 // ---------------------------------------------------------------------------
 
-fn marker_input_focus(
-  interaction_q: Query<&Interaction, (Changed<Interaction>, With<MarkerInputField>)>,
-  mut marker_input: ResMut<MarkerInput>
-) {
-  for interaction in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      marker_input.focused = true;
-    }
-  }
-}
-
-fn marker_input_unfocus(
-  mouse: Res<ButtonInput<MouseButton>>,
-  interaction_q: Query<&Interaction, With<MarkerInputField>>,
-  mut marker_input: ResMut<MarkerInput>
-) {
-  if mouse.just_pressed(MouseButton::Left)
-    && marker_input.focused
-    && interaction_q.iter().all(|i| *i != Interaction::Pressed)
-  {
-    marker_input.focused = false;
-  }
-}
-
-fn marker_input_typing(
-  mut events: MessageReader<KeyboardInput>,
-  keys: Res<ButtonInput<KeyCode>>,
-  mut marker_input: ResMut<MarkerInput>
-) {
-  if !marker_input.focused {
-    events.read().last();
-  } else {
-    for ev in events.read() {
-      if !ev.state.is_pressed()
-        || keys.pressed(KeyCode::ControlLeft)
-        || keys.pressed(KeyCode::ControlRight)
-      {
-      } else {
-        match (&ev.logical_key, ev.key_code) {
-          (Key::Backspace, _) => {
-            marker_input.text.pop();
-          }
-          (Key::Escape | Key::Enter, _) => {
-            marker_input.focused = false;
-          }
-          (Key::Character(ch), _) if !ch.is_empty() => {
-            let filtered: String = ch.chars().filter(|c| !c.is_whitespace()).collect();
-            marker_input.text.push_str(&filtered);
-          }
-          _ => {}
-        }
-      }
-    }
-  }
-}
-
-fn marker_input_display(
-  marker_input: Res<MarkerInput>,
-  field_q: Query<(&Children, Entity), With<MarkerInputField>>,
-  mut text_q: Query<(&mut Text, &mut TextColor)>,
-  mut bg_q: Query<&mut BackgroundColor>
-) {
-  if marker_input.is_changed() {
-    for (children, entity) in &field_q {
-      for child in children.iter() {
-        if let Ok((mut text, mut color)) = text_q.get_mut(child) {
-          let display = if marker_input.text.is_empty() && !marker_input.focused {
-            "(type name)".to_string()
-          } else if marker_input.focused {
-            format!("{}|", marker_input.text)
-          } else {
-            marker_input.text.clone()
-          };
-          text.0 = display;
-          color.0 = if marker_input.text.is_empty() && !marker_input.focused {
-            Color::srgb(0.5, 0.5, 0.5)
-          } else {
-            Color::srgb(0.3, 0.9, 1.0)
-          };
-        }
-      }
-      if let Ok(mut bg) = bg_q.get_mut(entity) {
-        *bg = if marker_input.focused {
-          BackgroundColor(Color::srgba(0.12, 0.15, 0.2, 0.95))
-        } else {
-          BackgroundColor(Color::srgba(0.1, 0.1, 0.12, 0.95))
-        };
-      }
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Marker list panel
 // ---------------------------------------------------------------------------
 
-fn marker_list_toggle(
+pub(super) fn marker_list_toggle(
   keys: Res<ButtonInput<KeyCode>>,
   save_name: Res<SaveNameInput>,
   marker_input: Res<MarkerInput>,
   mut state: ResMut<MarkerListState>
 ) {
-  if !save_name.focused && !marker_input.focused && keys.just_pressed(KeyCode::KeyK) {
+  if !save_name.0.focused && !marker_input.0.focused && keys.just_pressed(KeyCode::KeyK) {
     state.open = !state.open;
     state.needs_refresh = state.open;
-  }
-}
-
-fn marker_list_visibility(
-  state: Res<MarkerListState>,
-  mut node: Single<&mut Node, With<MarkerListPanel>>
-) {
-  if state.is_changed() {
-    node.display = if state.open { Display::Flex } else { Display::None };
-  }
-}
-
-fn refresh_marker_list(
-  mut commands: Commands,
-  canvas: Res<EditorCanvas>,
-  mut state: ResMut<MarkerListState>,
-  origin: Res<CanvasGridOrigin>,
-  content_entity: Single<Entity, With<MarkerListContent>>,
-  existing_items: Query<Entity, With<MarkerListButton>>
-) {
-  if !state.open {
-    state.needs_refresh = false;
-  }
-  if state.needs_refresh || (state.open && canvas.is_changed()) {
-    state.needs_refresh = false;
-    for e in &existing_items {
-      commands.entity(e).despawn();
-    }
-
-    let mut entries: Vec<(usize, usize, i32, String)> = Vec::new();
-    for (&z, lvl) in canvas.levels.iter() {
-      for (y, row) in lvl.markers.iter().enumerate() {
-        for (x, marker) in row.iter().enumerate() {
-          if let Some(name) = marker {
-            entries.push((x, y, z, name.clone()));
-          }
-        }
-      }
-    }
-    entries.sort_by(|a, b| {
-      a.3.cmp(&b.3).then(a.2.cmp(&b.2)).then(a.1.cmp(&b.1)).then(a.0.cmp(&b.0))
-    });
-
-    commands.entity(*content_entity).with_children(|parent| {
-      for (x, y, z, name) in &entries {
-        let gx = origin.x + *x as i32;
-        let gy = origin.y + *y as i32;
-        parent
-          .spawn((
-            Button,
-            Node { padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)), ..default() },
-            BackgroundColor(Color::srgba(0.1, 0.14, 0.18, 0.95)),
-            MarkerListButton(*x, *y, *z)
-          ))
-          .with_child((
-            Text::new(format!("{name} ({gx},{gy},z{z})")),
-            TextFont { font_size: 10.0, ..default() },
-            TextColor(Color::srgb(0.3, 0.9, 1.0))
-          ));
-      }
-    });
-  }
-}
-
-fn marker_list_clicks(
-  interaction_q: Query<(&Interaction, &MarkerListButton), Changed<Interaction>>,
-  origin: Res<CanvasGridOrigin>,
-  mut current_z: ResMut<CurrentZ>,
-  mut camera_tf: Single<&mut Transform, With<Camera2d>>
-) {
-  for (interaction, btn) in &interaction_q {
-    if *interaction == Interaction::Pressed {
-      let world = grid_to_world(btn.0, btn.1, *origin);
-      camera_tf.translation.x = world.x;
-      camera_tf.translation.y = world.y;
-      current_z.0 = btn.2;
-    }
   }
 }
 
@@ -3035,117 +2088,7 @@ fn marker_list_clicks(
 // Window title (shows mode/tool/tile/object info)
 // ---------------------------------------------------------------------------
 
-fn update_title(
-  state: Res<EditorState>,
-  current_z: Res<CurrentZ>,
-  mut win: Single<&mut Window>
-) {
-  if state.is_changed() || current_z.is_changed() {
-    win.title = format!("Level Editor | {} | z={}", state.tool.name(), current_z.0);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
-fn main() {
-  App::new()
-    .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
-      primary_window: Some(Window {
-        title: "Level Editor".into(),
-        resolution: (1600, 900).into(),
-        ..default()
-      }),
-      ..default()
-    }))
-    .insert_resource(ClearColor(Color::srgb(0.08, 0.08, 0.1)))
-    .insert_resource(EditorCanvas {
-      levels: BTreeMap::from([(
-        0,
-        CanvasLevel::new(INITIAL_CANVAS_W, INITIAL_CANVAS_H, Tile::Grass)
-      )])
-    })
-    .insert_resource(SpawnedCanvasSize {
-      width: INITIAL_CANVAS_W,
-      height: INITIAL_CANVAS_H,
-      origin_x: 0,
-      origin_y: 0,
-      z: 0
-    })
-    .insert_resource(CanvasGridOrigin { x: 0, y: 0 })
-    .insert_resource(CurrentZ(0))
-    .insert_resource(EditorState {
-      tool: ToolMode::Draw,
-      selected_tile: Tile::Wall,
-      selected_object: None,
-      drag_start: None,
-      paste_drag_offset: None,
-      clipboard: None,
-      pattern_size: DEFAULT_PATTERN_SIZE,
-      output_mult: 1
-    })
-    .insert_resource(CameraZoom(1.0))
-    .insert_resource(PanState {
-      active: false,
-      cursor_origin: Vec2::ZERO,
-      camera_origin: Vec3::ZERO
-    })
-    .insert_resource(ResizeHoldState { active: None, held_for: 0.0, repeat_accum: 0.0 })
-    .insert_resource(LoadPickerState { open: false, refresh_requested: false })
-    .insert_resource(SaveNameInput { text: String::new(), focused: false })
-    .insert_resource(MarkerInput { text: String::new(), focused: false })
-    .insert_resource(MarkerListState { open: false, needs_refresh: false })
-    .insert_resource(UndoStack(Vec::new()))
-    .init_resource::<sprites::PaletteImageCache>()
-    .add_plugins(haalka::HaalkaPlugin::default())
-    .add_systems(Startup, (setup, spawn_editor_ui).chain())
-    .add_systems(Update, (camera_pan, camera_zoom, tool_keys, ui_tile_palette))
-    .add_systems(Update, (ui_tile_highlight, ui_object_palette, ui_object_highlight))
-    .add_systems(
-      Update,
-      (
-        update_tile_preview,
-        update_mode_bar,
-        save_name_input_focus,
-        save_name_input_unfocus,
-        save_name_input_typing,
-        save_name_input_display,
-        save_load_ui_actions,
-        load_picker_visibility
-      )
-    )
-    .add_systems(Update, (refresh_load_picker_list, load_picker_file_clicks))
-    .add_systems(
-      Update,
-      (
-        save_load_hotkeys,
-        eyedropper,
-        resize_canvas_with_edge_buttons,
-        canvas_interact,
-        undo_key,
-        ensure_canvas_entities,
-        sync_canvas_positions,
-        sync_canvas_sprites
-      )
-    )
-    .add_systems(
-      Update,
-      (sync_object_visuals, sync_marker_visuals, update_overlays, generate_wfc)
-    )
-    .add_systems(
-      Update,
-      (
-        marker_input_focus,
-        marker_input_unfocus,
-        marker_input_typing,
-        marker_input_display,
-        marker_list_toggle,
-        marker_list_visibility,
-        refresh_marker_list,
-        marker_list_clicks
-      )
-    )
-    .add_systems(Update, (export_prefab, update_title))
-    .run();
-}

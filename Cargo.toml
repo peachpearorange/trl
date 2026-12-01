@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "macros"]
+
 [package]
 name = "trl"
 version = "0.1.0"
@@ -8,48 +11,64 @@ default-run = "trl"
 name = "trl"
 path = "src/main.rs"
 
-[[bin]]
-name = "editor"
-path = "src/editor.rs"
-
 [features]
-# Per-system timing. Enabling any of these instruments every Bevy system with a
-# tracing span. Pick a backend:
-#   trace_chrome -> writes trace-<timestamp>.json (open in chrome://tracing or ui.perfetto.dev)
-#   trace_tracy  -> streams to the Tracy live profiler
-trace = ["bevy/trace"]
-trace_chrome = ["bevy/trace", "bevy/trace_chrome"]
-trace_tracy = ["bevy/trace", "bevy/trace_tracy"]
+# Dev build: in-game content tools (level editor, sprite editor, proc-gen
+# parameter editor). F1 opens the tool menu. Native dev builds read and write
+# repository files directly; web dev builds save via browser downloads.
+dev = []
 
 [dependencies]
-bevy = { version = "0.18.1" }
-bevy_hanabi = "0.18"
-rand = { version = "0.8", features = ["small_rng"] }
-serde = { version = "*", features = ["derive"] }
-image = "*"
+trl_macros = { path = "macros" }
+glam = "0.30"
+glow = "0.16"
 ab_glyph = "0.2"
-enum-assoc = "*"
-haalka = "*"
-noise = "*"
-bevy_ghx_proc_gen = "0.8.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rand = { version = "0.8", features = ["small_rng"] }
+serde = { version = "1", features = ["derive"] }
+enum-assoc = "1"
+noise = "0.9"
 num_enum = "0.7.6"
 wfc = "0.10.7"
 coord_2d = "0.3.7"
 grid_2d = "0.15.3"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = "0.30"
+glutin = "0.32"
+glutin-winit = "0.5"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+getrandom = { version = "0.2", features = ["js"] }
+rust-embed = { version = "8", features = ["debug-embed"] }
+web-sys = { version = "0.3", features = [
+  "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlAnchorElement",
+  "HtmlInputElement", "FileList", "File", "Blob", "BlobPropertyBag", "Url", "FileReader",
+  "EventTarget", "Event", "KeyboardEvent", "MouseEvent", "WheelEvent", "FocusEvent", "UiEvent",
+  "DomRect", "Performance", "Storage", "console", "WebGl2RenderingContext", "CssStyleDeclaration",
+] }
+
 [build-dependencies]
 ghx_proc_gen = "0.8.0"
 
-# Optimize dependencies at opt-level 3 even in debug builds; game code stays
-# unoptimized so recompiles stay fast but Bevy/rendering is not a bottleneck.
+# Dev builds: dependencies fully optimized, game code at opt-level 1 (the CPU
+# tilemap compositor / blob recolour and the sim would crawl at 0).
 [profile.dev]
-force-frame-pointers = true
+opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
-force-frame-pointers = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-bevy = { version = "0.18.1", features = ["webgpu"] }
-getrandom = { version = "0.2", features = ["js"] }
-rust-embed = { version = "*", features = ["debug-embed"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+# build.rs runs WFC planet generation; keep it (and ghx_proc_gen) optimized.
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release.build-override]
+opt-level = 3

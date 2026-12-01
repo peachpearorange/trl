@@ -1,4 +1,4 @@
-use {crate::level::Level, bevy::prelude::*};
+use {crate::level::Level, crate::engine::prelude::*};
 
 /// Marker: entity is protected from vacuum damage.
 #[derive(Component)]

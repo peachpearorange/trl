@@ -4,6 +4,9 @@
 #![warn(unused_imports)]
 mod abilities;
 pub mod active_zone;
+pub mod engine;
+#[cfg(feature = "dev")]
+mod dev;
 pub mod atmosphere;
 mod combat;
 mod crafting;
@@ -37,10 +40,7 @@ use {crate::entities::{AirlockDoor, Bed, BlocksSight, Collidable, CraftingTable,
                        Glyph, Loadout, LoadoutConsole, Location, LootChest, Named,
                        Path, Polychromatic, Stats, Tree, Visuals, WalkAnim},
      active_zone::ActiveZone,
-     bevy::{camera::visibility::RenderLayers,
-            prelude::*,
-            sprite_render::{AlphaMode2d, TileData, TilemapChunk, TilemapChunkMaterial,
-                            TilemapChunkTileData}},
+     engine::prelude::*,
      combat::{FlowField, TileEntityIndex, compute_flow_field, damage_cloud_tick,
               advance_gun_bullets, enemy_ai, enemy_stealth_ai, follower_ai, grenade_thrower_ai,
               gun_attacker_ai, maintain_tile_index, mushroom_spore_attack, npc_wander,
@@ -138,9 +138,6 @@ enum InteractionAction {
   AttackNpc(Entity)
 }
 
-/// Tracks which menu row index a [`Button`] entity belongs to; queried by [`detect_menu_option_clicks`].
-#[derive(Component)]
-pub struct MenuOptionIndex(pub usize);
 
 #[derive(Default)]
 pub enum InteractMenu {
@@ -397,9 +394,6 @@ struct Render;
 // without rebuilding the whole UI tree.
 // ---------------------------------------------------------------------------
 
-/// Tracks which creator row a [`Button`] entity belongs to; queried by [`detect_creator_clicks`].
-#[derive(Component)]
-pub struct CreatorOptionIndex(pub CreatorOption);
 
 /// Selectable rows in the character creator overlay.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -831,14 +825,16 @@ fn main() {
   // Experimental: layered-noise naturalistic planet (see locations::natural_planet).
   let natural_id: galaxy::LocationId = (13, 0, 0);
   galaxy.register_deferred(natural_id, "Vera Spera", |_id| {
-    Some(locations::natural_planet::generate_natural_planet(
-      &locations::natural_planet::NaturalParams {
-        name: "Vera Spera",
-        seed: locations::natural_planet::SEED,
-        breathable: true,
-        tree_density: 0.6
-      }
-    ))
+    let params = locations::natural_planet::NaturalParams {
+      name: "Vera Spera",
+      seed: locations::natural_planet::SEED,
+      breathable: true,
+      tree_density: 0.6
+    };
+    // Dev builds can swap in parameters picked in the proc-gen tool (F4).
+    #[cfg(feature = "dev")]
+    let params = dev::procgen::natural_params(params);
+    Some(locations::natural_planet::generate_natural_planet(&params))
   });
   // Icy planet with a settled village and cellar (see locations::icy_planet).
   galaxy.register_deferred(locations::icy_planet::ID, locations::icy_planet::NAME, |_id| {
@@ -868,16 +864,9 @@ fn main() {
 
   let _ = &active; // Keep 'active' in scope for init
 
-  App::new()
-    .add_plugins(haalka::HaalkaPlugin::default())
-    .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
-      primary_window: Some(Window {
-        title: format!("{} - space", ship::SHIP_NAME).into(),
-        resolution: (1200u32, 800u32).into(),
-        ..default()
-      }),
-      ..default()
-    }))
+  let mut app = App::new();
+  configure_window(&mut app, format!("{} - space", ship::SHIP_NAME), 1200.0, 800.0);
+  app
     .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.05)))
     .insert_resource(galaxy)
     .insert_resource(ship_res)
@@ -917,7 +906,7 @@ fn main() {
     .add_plugins(outline::OutlinePlugin)
     .add_plugins(recolor::RecolorPlugin)
     .add_plugins(shadow::ShadowPlugin)
-    .add_systems(Startup, (setup, ui::spawn_haalka_root).chain())
+    .add_systems(Startup, setup)
     .add_systems(PostStartup, (update_fov, init_follower_homes).chain())
     // --- every frame: world bookkeeping ---
     .add_systems(
@@ -1038,7 +1027,6 @@ fn main() {
         camera_follow,
         debug_print_camera_pos,
         update_fov_visuals,
-        upload_fov_chunks,
         update_tile_hover_highlight,
         update_interactable_highlights
       )
@@ -1049,8 +1037,27 @@ fn main() {
       Update,
       (particles::tick_effect_lifetime, particles::move_gun_bullets).in_set(Render)
     )
-    .configure_sets(Update, (EveryFrame, EveryFrameUi, SimFrame, WorldStep, Render).chain())
-    .run();
+    .configure_sets(Update, (EveryFrame, EveryFrameUi, SimFrame, WorldStep, Render).chain());
+  #[cfg(feature = "dev")]
+  {
+    // Tools pause the game: gate every game system set on game mode.
+    app
+      .add_plugins(dev::DevToolsPlugin)
+      .configure_sets(Update, (EveryFrame, EveryFrameUi, SimFrame, WorldStep, Render).run_if(dev::game_active))
+      .configure_sets(PostUpdate, ui::GameUi.run_if(dev::game_active));
+  }
+  app.run();
+}
+
+/// Set the primary window's title and logical size.
+pub fn configure_window(app: &mut App, title: String, width: f32, height: f32) {
+  let world = app.world_mut();
+  for e in world.entities_with::<Window>() {
+    if let Some(mut w) = world.get_mut::<Window>(e) {
+      w.title = title.clone();
+      w.resolution = WindowResolution::new(width, height);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,8 +1390,6 @@ fn tick_polychromatic(
 // ---------------------------------------------------------------------------
 
 fn white_pixel_image(images: &mut Assets<Image>) -> Handle<Image> {
-  use bevy::{asset::RenderAssetUsages,
-             render::render_resource::{Extent3d, TextureDimension, TextureFormat}};
   images.add(Image::new(
     Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
     TextureDimension::D2,
@@ -1601,7 +1606,7 @@ fn update_fov_visuals(
   tileset: Res<Tileset>,
   index: Res<TileEntityIndex>,
   mut fade: ResMut<FovFade>,
-  mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+  mut redraw: MessageWriter<RequestRedraw>,
   mut images: ResMut<Assets<Image>>,
   lightmap: Res<recolor::FovLightmap>,
   player: Single<(Entity, &Location, &mut Visibility), With<Player>>,
@@ -1831,41 +1836,9 @@ fn update_fov_visuals(
     }
   });
   if animating {
-    redraw.write(bevy::window::RequestRedraw);
+    redraw.write(RequestRedraw);
   }
 }
-
-// update_tilemap_chunk_indices misses same-tick changes (T_n > T_n = false); running
-// right after update_fov_visuals means last_run=T_{n-1}, change=T_n, so T_n > T_{n-1}.
-fn upload_fov_chunks(
-  changed_q: Query<
-    (&TilemapChunkTileData, &MeshMaterial2d<TilemapChunkMaterial>),
-    Changed<TilemapChunkTileData>
-  >,
-  materials: Res<Assets<TilemapChunkMaterial>>,
-  mut images: ResMut<Assets<Image>>,
-) {
-  for (tile_data, mat_handle) in changed_q.iter() {
-    if let Some(mat) = materials.get(mat_handle.id())
-        && let Some(img) = images.get_mut(&mat.tile_data)
-        && let Some(data) = img.data.as_mut()
-    {
-      data.clear();
-      for &t in tile_data.0.iter() {
-        match t {
-          None => data.extend_from_slice(&[0xFF, 0xFF, 0, 0, 0, 0, 0, 0]),
-          Some(TileData { tileset_index, color, visible }) => {
-            let Srgba { red, green, blue, alpha } = color.to_srgba();
-            data.extend_from_slice(&tileset_index.to_le_bytes());
-            data.extend_from_slice(&[red, green, blue, alpha].map(|f| (f * 255.0).round() as u8));
-            data.extend_from_slice(&(visible as u16).to_le_bytes());
-          }
-        }
-      }
-    }
-  }
-}
-
 
 // ---------------------------------------------------------------------------
 // Input helpers
@@ -2068,21 +2041,18 @@ fn set_door_open_state(
 }
 
 fn detect_menu_option_clicks(
-  button_q: Query<(&Interaction, &MenuOptionIndex), Changed<Interaction>>,
+  ui_input: Res<UiInput>,
   mut pending: ResMut<MenuClickPending>,
   mut ui: ResMut<UiState>
 ) {
-  for (interaction, idx) in &button_q {
-    match *interaction {
-      Interaction::Pressed => {
-        pending.0 = Some(idx.0);
+  if let InteractMenu::Open { ref options, ref mut selected, .. } = ui.interact {
+    for i in 0..options.len() {
+      let id = ui::menu_option_id(i);
+      if ui_input.is_clicked(id) {
+        pending.0 = Some(i);
+      } else if ui_input.is_hovered(id) && ui_input.hovered_changed {
+        *selected = i;
       }
-      Interaction::Hovered => {
-        if let InteractMenu::Open { ref mut selected, .. } = ui.interact {
-          *selected = idx.0;
-        }
-      }
-      Interaction::None => {}
     }
   }
 }
@@ -2093,22 +2063,22 @@ fn detect_menu_option_clicks(
 struct CreatorClickPending(pub Option<CreatorOption>);
 
 fn detect_creator_clicks(
-  button_q: Query<(&Interaction, &CreatorOptionIndex), Changed<Interaction>>,
+  ui_input: Res<UiInput>,
   mut pending: ResMut<CreatorClickPending>,
   mut data: ResMut<CharacterCreatorData>
 ) {
-  for (interaction, idx) in &button_q {
-    if *interaction == Interaction::Pressed {
-      match idx.0 {
-        CreatorOption::Choice(i) => {
-          data.cursor = i;
-          if let Some(pos) = data.selected.iter().position(|&x| x == i) {
-            data.selected.remove(pos);
-          } else if data.selected.len() < MAX_STARTING_PICKS {
-            data.selected.push(i);
-          }
-        }
-        CreatorOption::Confirm => pending.0 = Some(CreatorOption::Confirm)
+  let Some(clicked) = ui_input.clicked else { return };
+  if clicked == ui::creator_option_id(CreatorOption::Confirm) {
+    pending.0 = Some(CreatorOption::Confirm);
+    return;
+  }
+  for i in 0..STARTING_CHOICES.len() {
+    if clicked == ui::creator_option_id(CreatorOption::Choice(i)) {
+      data.cursor = i;
+      if let Some(pos) = data.selected.iter().position(|&x| x == i) {
+        data.selected.remove(pos);
+      } else if data.selected.len() < MAX_STARTING_PICKS {
+        data.selected.push(i);
       }
     }
   }
@@ -2116,7 +2086,7 @@ fn detect_creator_clicks(
 
 fn handle_creator_keys(
   keys: Res<ButtonInput<KeyCode>>,
-  mut kb_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
+  mut kb_events: MessageReader<KeyboardInput>,
   mut data: ResMut<CharacterCreatorData>,
   mut name: ResMut<CreatorName>,
   mut pending: ResMut<CreatorClickPending>,
@@ -2188,7 +2158,7 @@ fn handle_creator_keys(
   }
 
   for ev in kb_events.read() {
-    if ev.state != bevy::input::ButtonState::Pressed {
+    if ev.state != ButtonState::Pressed {
       continue;
     }
     if ev.key_code == KeyCode::Backspace {
@@ -3286,7 +3256,7 @@ fn is_disabled(action: &InteractionAction, loadout: &Loadout) -> bool {
   }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(SystemParam)]
 struct InteractQueries<'w, 's> {
   tree_q: Query<'w, 's, Entity, With<Tree>>,
   dialogue_q: Query<'w, 's, (&'static Named, &'static Dialogue)>,
@@ -3714,7 +3684,8 @@ fn spawn_tilemaps(
         chunk_size: UVec2::new(zone.width as u32, zone.height as u32),
         tile_display_size: UVec2::splat(TILE_SIZE as u32),
         tileset: tileset.clone(),
-        alpha_mode: AlphaMode2d::Blend
+        alpha_mode: AlphaMode2d::Blend,
+        post_process: Some(post_process::ccl_recolor)
       },
       TilemapChunkTileData(tile_data),
       Transform::from_xyz(-TILE_SIZE / 2.0, TILE_SIZE / 2.0, 0.0),
@@ -3797,7 +3768,7 @@ fn spawn_zone_geometry(
         continue;
       }
       let ent = obj.spawn_at_w(commands, wx, wy, lz, dest_w);
-      commands.entity(ent).queue(move |mut e: bevy::ecs::world::EntityWorldMut| {
+      commands.entity(ent).queue(move |mut e: EntityWorldMut| {
         if let Some(mut elev) = e.get_mut::<Elevator>() {
           for (_, x, y) in elev.floors.to_mut() {
             *x += dox;
@@ -4200,7 +4171,7 @@ fn camera_follow(
   );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(SystemParam)]
 struct PlayerInputRes<'w> {
   frame: Res<'w, RenderFrame>,
   current: Res<'w, CurrentZone>,

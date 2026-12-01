@@ -57,13 +57,13 @@ fn alien(wc: f32, vd: f32, rf: f32) -> Vec<u8> {
       (deep, vec![deep, shallow]),
       (rock, vec![rock, ground])
     ]);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0); // 0: AlienSoil
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0_f32); // 0: AlienSoil
     models.create(SocketsCartesian2D::Mono(feature)).with_weight(scaled(vd, 8.0)); // 1: AlienGrass
     models.create(SocketsCartesian2D::Mono(shallow)).with_weight(scaled(wc, 5.0)); // 2: AlienFluid
     models.create(SocketsCartesian2D::Mono(deep)).with_weight(scaled(wc, 3.0)); // 3: BioluminescentPool
     models.create(SocketsCartesian2D::Mono(rock)).with_weight(scaled(rf, 5.0)); // 4: CaveWall
-    models.create(SocketsCartesian2D::Mono(feature)).with_weight(0.4); // 5: alien_runner
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.3); // 6: crab_alien
+    models.create(SocketsCartesian2D::Mono(feature)).with_weight(0.4_f32); // 5: alien_runner
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.3_f32); // 6: crab_alien
   })
 }
 
@@ -81,13 +81,13 @@ fn crystal(wc: f32, vd: f32, rf: f32) -> Vec<u8> {
       (deep, vec![deep, shallow]),
       (rock, vec![rock, ground])
     ]);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(8.0);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(8.0_f32);
     models.create(SocketsCartesian2D::Mono(rock)).with_weight(scaled(rf, 8.0));
     models.create(SocketsCartesian2D::Mono(feature)).with_weight(scaled(vd, 6.0));
     models.create(SocketsCartesian2D::Mono(feature)).with_weight(scaled(vd, 3.0));
     models.create(SocketsCartesian2D::Mono(shallow)).with_weight(scaled(wc, 3.0));
     models.create(SocketsCartesian2D::Mono(deep)).with_weight(scaled(wc, 2.0));
-    models.create(SocketsCartesian2D::Mono(feature)).with_weight(0.35);
+    models.create(SocketsCartesian2D::Mono(feature)).with_weight(0.35_f32);
   })
 }
 
@@ -105,7 +105,7 @@ fn arctic(wc: f32, rf: f32) -> Vec<u8> {
       (deep, vec![deep, shallow]),
       (rock, vec![rock, ground])
     ]);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0_f32);
     models.create(SocketsCartesian2D::Mono(rock)).with_weight(scaled(rf, 8.0));
     models.create(SocketsCartesian2D::Mono(shallow)).with_weight(scaled(wc, 6.0));
     models.create(SocketsCartesian2D::Mono(deep)).with_weight(scaled(wc, 3.0));
@@ -126,7 +126,7 @@ fn desert(wc: f32, rf: f32) -> Vec<u8> {
       (deep, vec![deep, shallow]),
       (rock, vec![rock, ground])
     ]);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0_f32);
     models.create(SocketsCartesian2D::Mono(feature)).with_weight(scaled(rf, 5.0));
     models.create(SocketsCartesian2D::Mono(rock)).with_weight(scaled(rf, 8.0));
     models.create(SocketsCartesian2D::Mono(shallow)).with_weight(scaled(wc, 4.0));
@@ -148,12 +148,12 @@ fn bright(wc: f32, rf: f32) -> Vec<u8> {
       (deep, vec![deep, shallow]),
       (rock, vec![rock, ground])
     ]);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(10.0_f32);
     models.create(SocketsCartesian2D::Mono(rock)).with_weight(scaled(rf, 8.0));
     models.create(SocketsCartesian2D::Mono(shallow)).with_weight(scaled(wc, 5.0));
     models.create(SocketsCartesian2D::Mono(deep)).with_weight(scaled(wc, 2.0));
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.4);
-    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.1);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.4_f32);
+    models.create(SocketsCartesian2D::Mono(ground)).with_weight(0.1_f32);
   })
 }
 
@@ -168,9 +168,9 @@ fn lava(rf: f32) -> Vec<u8> {
       (s_run, vec![s_run, s_edge])
     ]);
     // Rock
-    models.create(SocketsCartesian2D::Mono(s_wall)).with_weight(3.0);
+    models.create(SocketsCartesian2D::Mono(s_wall)).with_weight(3.0_f32);
     // Edge
-    models.create(SocketsCartesian2D::Mono(s_edge)).with_weight(1.5);
+    models.create(SocketsCartesian2D::Mono(s_edge)).with_weight(1.5_f32);
     // Straight corridor
     models
       .create(SocketsCartesian2D::Simple {
@@ -179,7 +179,7 @@ fn lava(rf: f32) -> Vec<u8> {
         y_pos: s_edge,
         y_neg: s_edge
       })
-      .with_weight(5.0);
+      .with_weight(5.0_f32);
     // Corner
     models
       .create(SocketsCartesian2D::Simple {
@@ -188,7 +188,7 @@ fn lava(rf: f32) -> Vec<u8> {
         y_pos: s_run,
         y_neg: s_edge
       })
-      .with_weight(0.1)
+      .with_weight(0.1_f32)
       .with_all_rotations();
     // T-junction
     models
@@ -198,10 +198,10 @@ fn lava(rf: f32) -> Vec<u8> {
         y_pos: s_run,
         y_neg: s_edge
       })
-      .with_weight(0.5)
+      .with_weight(0.5_f32)
       .with_all_rotations();
     // Cross
-    models.create(SocketsCartesian2D::Mono(s_run)).with_weight(0.5);
+    models.create(SocketsCartesian2D::Mono(s_run)).with_weight(0.5_f32);
     // Wall patches
     models.create(SocketsCartesian2D::Mono(s_wall)).with_weight(scaled(rf, 4.0));
   })

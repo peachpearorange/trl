@@ -124,6 +124,7 @@ fn classify(e: f32, m: f32) -> Biome {
   }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct NaturalParams {
   pub name: &'static str,
   pub seed: u64,
@@ -821,7 +822,7 @@ mod tests {
         creatures += 1;
         // Use the creature's display name to bucket the kind.
         if let Some(named) = Has::<Named>::get(obj) {
-          match named.name {
+          match named.name.as_ref() {
             "Rat Soldier" => rat_soldiers += 1,
             "Armored Rat Soldier" => armored_rats += 1,
             "Xel-Naran Hunter" => alien_runners += 1,

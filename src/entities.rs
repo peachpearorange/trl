@@ -1,7 +1,7 @@
 //! Entity types and spawnable definitions for the game.
 
 use {crate::{faction::Faction, level::Item, quest},
-     bevy::prelude::*,
+     crate::engine::prelude::*,
      std::{borrow::Cow, collections::VecDeque, sync::Arc}};
 
 // ============ DIALOGUE ============
@@ -836,7 +836,7 @@ macro_rules! object_data {
     impl $name {
       pub const EMPTY: Self = Self($(None::<$ty>,)*);
 
-      pub const fn with<T: ~const FieldOf<Self>>(self, val: T) -> Self { val.apply_to(self) }
+      pub const fn with<T: [const] FieldOf<Self>>(self, val: T) -> Self { val.apply_to(self) }
 
       pub fn delegate(self, other: &Self) -> Self {
         Self {
@@ -865,7 +865,7 @@ macro_rules! object_data {
     @rest [ ($ci:tt, $ct:ty, $cv:ident), $(($ri:tt, $rt:ty, $rv:ident),)* ]
   ) => {
     #[allow(forgetting_copy_types)]
-    impl const FieldOf<$name> for $ct {
+    const impl FieldOf<$name> for $ct {
       fn apply_to(self, $name($($bv,)* _old, $($rv,)*): $name) -> $name {
         std::mem::forget(_old);
         $name($($bv,)* Some(self), $($rv,)*)

@@ -16,10 +16,12 @@
       }
       canvas {
         display: block;
-        width: 100% !important;
-        height: 100% !important;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
       }
-      #webgpu-notice {
+      canvas:focus { outline: none; }
+      #gl-notice {
         display: none;
         position: fixed;
         top: 50%;
@@ -29,96 +31,26 @@
         text-align: center;
         line-height: 1.6;
       }
-      #webgpu-notice h2 { color: #fff; margin-bottom: 0.5em; }
-      #webgpu-notice a { color: #4af; }
+      #gl-notice h2 { color: #fff; margin-bottom: 0.5em; }
     </style>
   </head>
   <body>
-    <div id="webgpu-notice">
-      <h2>WebGPU required</h2>
-      <p>This game needs WebGPU, which isn't enabled in your browser yet.</p>
-      <p>Steps to enable it:</p>
-      <p>
-        <strong>Chrome or Edge</strong> (easiest)<br>
-        Update to version 113 or newer — WebGPU is on by default. Check your version at
-        <code>chrome://settings/help</code> or <code>edge://settings/help</code>
-        and click <em>Update</em> if offered.
-      </p>
-      <p>
-        <strong>Chromium (Linux)</strong><br>
-        1. Go to <code>chrome://flags</code>.<br>
-        2. Search for <em>WebGPU</em>.<br>
-        3. Set <em>Force enable WebGPU interop</em> to <strong>Enabled</strong>.<br>
-        4. Also search for <em>Vulkan</em> and enable <em>Use Vulkan</em> if present.<br>
-        5. Click <em>Relaunch</em>.
-      </p>
-      <p>
-        <strong>Firefox</strong><br>
-        1. Type <code>about:config</code> in the address bar and press Enter.<br>
-        2. Accept the warning.<br>
-        3. Search for <code>dom.webgpu.enabled</code>.<br>
-        4. Double-click it to set it to <code>true</code>.<br>
-        5. Reload this page.
-      </p>
-      <p>
-        <strong>Safari 18+</strong><br>
-        1. Open <em>Safari → Settings → Advanced</em> and tick <em>Show features for web developers</em>.<br>
-        2. Open <em>Develop → Feature Flags</em>.<br>
-        3. Search for <em>WebGPU</em> and enable it.<br>
-        4. Reload this page.
-      </p>
+    <canvas id="trl-canvas" tabindex="0"></canvas>
+    <div id="gl-notice">
+      <h2>WebGL2 required</h2>
+      <p>This game needs WebGL2, which every current desktop browser supports.
+         Try updating your browser or enabling hardware acceleration.</p>
     </div>
     <script>
-      // WebGPU debug hook: surface WGSL compilation messages and uncaptured
-      // device errors that Chromium would otherwise swallow. Runs before the
-      // WASM loads so it can patch GPUDevice/GPUAdapter prototypes first.
-      (() => {
-        if (!globalThis.GPUDevice || !globalThis.GPUAdapter) return;
-
-        const origCreateShaderModule = GPUDevice.prototype.createShaderModule;
-        GPUDevice.prototype.createShaderModule = function (desc) {
-          const label = (desc && desc.label) || "(unlabeled)";
-          const code = String((desc && desc.code) || "");
-          const module = origCreateShaderModule.call(this, desc);
-          module.getCompilationInfo().then((info) => {
-            if (!info.messages.length) return;
-            console.group(`WGSL compilation info: ${label}`);
-            for (const m of info.messages) {
-              const text = `${m.type} at ${m.lineNum}:${m.linePos}: ${m.message}`;
-              if (m.type === "error") console.error(text);
-              else if (m.type === "warning") console.warn(text);
-              else console.log(text);
-            }
-            console.log("WGSL source:\n" + code);
-            console.groupEnd();
-          }).catch((e) => console.warn("getCompilationInfo() failed:", e));
-          return module;
-        };
-
-        const origRequestDevice = GPUAdapter.prototype.requestDevice;
-        GPUAdapter.prototype.requestDevice = async function (...args) {
-          const device = await origRequestDevice.apply(this, args);
-          device.addEventListener("uncapturederror", (ev) => {
-            console.error("WebGPU uncaptured error:", ev.error);
-          });
-          return device;
-        };
-
-        console.log("WebGPU debug hook installed");
-      })();
-    </script>
-    <link data-trunk rel="rust" data-bin="trl"/>
-    <link data-trunk rel="copy-dir" href="assets"/>
-    <script>
-      // Show the notice if WebGPU is unavailable before the WASM even loads.
-      if (!navigator.gpu) {
-        document.getElementById("webgpu-notice").style.display = "block";
+      if (!document.createElement("canvas").getContext("webgl2")) {
+        document.getElementById("gl-notice").style.display = "block";
       }
       document.addEventListener("click", () => {
-        if (!document.fullscreenElement) {
-          document.documentElement.requestFullscreen();
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
         }
       });
     </script>
+    <link data-trunk rel="rust" data-bin="trl"/>
   </body>
 </html>

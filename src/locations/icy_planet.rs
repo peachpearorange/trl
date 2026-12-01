@@ -25,7 +25,7 @@ use {super::{cave_gen,
              galaxy::{Location, LocationId},
              level::{Item, Level, LocationType, Tile},
              prefabs::{Prefab, prefab}},
-     bevy::prelude::Color,
+     crate::engine::prelude::Color,
      rand::{Rng, RngCore, SeedableRng, rngs::SmallRng},
      std::{borrow::Cow, collections::VecDeque}};
 
@@ -1483,7 +1483,7 @@ mod tests {
         }
       }
       if Has::<Named>::get(obj)
-        .is_some_and(|n| matches!(n.name, "Old Brennick" | "Suvi" | "Harrow" | "Wren the Smith" | "Pell" | "Mother Ilsa" | "Cellar-Keeper Odd" | "Veradis"))
+        .is_some_and(|n| matches!(n.name.as_ref(), "Old Brennick" | "Suvi" | "Harrow" | "Wren the Smith" | "Pell" | "Mother Ilsa" | "Cellar-Keeper Odd" | "Veradis"))
       {
         residents += 1;
       }

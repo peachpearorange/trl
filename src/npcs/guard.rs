@@ -1,4 +1,4 @@
-use {crate::entities::*, bevy::prelude::Color};
+use {crate::entities::*, crate::engine::prelude::Color};
 
 static DIALOGUE: DialogueTree = dialogue_tree(&[
   node("root", "Hmm? Oh. Another one. What do you want?", &[

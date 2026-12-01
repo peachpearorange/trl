@@ -2,7 +2,7 @@ use {crate::{entities::*,
              galaxy::{Location, LocationId},
              level::{LocationType, Tile},
              prefabs::{Prefab, prefab}},
-     bevy::prelude::Color};
+     crate::engine::prelude::Color};
 
 pub const ID: LocationId = (3, 0, 0);
 

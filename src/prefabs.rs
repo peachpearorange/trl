@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use {crate::{entities::{Glyph, Named, Object, Stats},
              level::{Item, Level, Tile},
              npcs},
-     bevy::prelude::{Color, Commands}};
+     crate::engine::prelude::{Color, Commands}};
 
 pub trait AssocMarker {
   fn assoc_char(self) -> char;
@@ -68,7 +68,7 @@ impl Prefab {
         } else if let Some((tile, templates)) = self.assocs.get(&ch) {
           f(x, y, *tile, templates.as_slice());
         } else {
-          bevy::log::error!(
+          crate::log_error!(
             "prefab: layout character {:?} at ({}, {}) has no .assoc — ignored",
             ch,
             x,

@@ -9,8 +9,8 @@ use {crate::{Clock, CurrentZone, Inventory, Player, TimeMode,
                          spawn_plasma_burst, spawn_pulse_beam, spawn_scatter_trails,
                          tile_to_world},
              path_overlay::{bresenham_path, dda_cells, euclidean_los_point},
-             ui::{AbilitySlotIndex, LogEntries, log_message}},
-     bevy::{input::mouse::AccumulatedMouseScroll, prelude::*},
+             ui::{LogEntries, ability_slot_id, log_message}},
+     crate::engine::prelude::*,
      std::collections::HashMap};
 
 /// Grenade flight speed: tiles traversed per sim turn before detonation.
@@ -184,6 +184,7 @@ pub fn handle_ability_keys(
 /// If the player clicks while on cooldown the shot is queued and fires automatically.
 pub fn handle_ability_click(
   mouse: Res<ButtonInput<MouseButton>>,
+  ui_input: Res<UiInput>,
   windows: Query<&Window>,
   camera_q: Query<(&Camera, &GlobalTransform), With<crate::post_process::GameCamera>>,
   current: Res<CurrentZone>,
@@ -212,6 +213,7 @@ pub fn handle_ability_click(
     Some((kind.clone(), ptx, pty, max_cd))
   } else if let Some(slot_idx) = targeting.selected
     && mouse.just_pressed(MouseButton::Left)
+    && !ui_input.over_ui
     && let Ok(window) = windows.single()
     && let Ok((camera, cam_transform)) = camera_q.single()
     && let Some(cursor) = window.cursor_position()
@@ -501,13 +503,13 @@ pub fn tick_cooldowns(mut targeting: ResMut<TargetingState>) {
 }
 
 pub fn detect_ability_bar_clicks(
-  button_q: Query<(&Interaction, &AbilitySlotIndex), Changed<Interaction>>,
+  ui_input: Res<UiInput>,
   bar: Res<AbilityBarData>,
   mut targeting: ResMut<TargetingState>
 ) {
-  for (interaction, idx) in &button_q {
-    if matches!(interaction, Interaction::Pressed) && idx.0 < bar.slots.len() {
-      targeting.selected = (targeting.selected != Some(idx.0)).then_some(idx.0);
+  for i in 0..bar.slots.len() {
+    if ui_input.is_clicked(ability_slot_id(i)) {
+      targeting.selected = (targeting.selected != Some(i)).then_some(i);
     }
   }
 }

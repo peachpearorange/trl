@@ -1,8 +1,6 @@
-//! Visual particle effects for gunshots and grenade explosions using bevy_hanabi.
+//! Visual particle effects for gunshots and grenade explosions (engine CPU particles).
 
-use {crate::{TILE_SIZE, entities::Location, CurrentZone},
-     bevy::prelude::*,
-     bevy_hanabi::prelude::*};
+use crate::{CurrentZone, TILE_SIZE, engine::prelude::*, entities::Location};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -69,10 +67,7 @@ pub struct ParticlesPlugin;
 
 impl Plugin for ParticlesPlugin {
   fn build(&self, app: &mut App) {
-    app
-      .add_plugins(HanabiPlugin)
-      .add_systems(Startup, setup_particle_effects)
-;
+    app.add_systems(Startup, setup_particle_effects);
   }
 }
 
@@ -104,288 +99,103 @@ pub fn tile_to_world(x: f32, y: f32, w: usize, h: usize) -> Vec3 {
 // Startup: build effect assets
 // ---------------------------------------------------------------------------
 
-fn setup_particle_effects(
-  mut commands: Commands,
-  mut effects: ResMut<Assets<EffectAsset>>
-) {
-  // --- Gun bullet ---
-  // Moving emitter: a GunBullet entity travels muzzle→aim (see move_gun_bullets).
-  // Particles flash briefly in place as the emitter sweeps through — no per-particle velocity.
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.08_f32).uniform(writer.lit(0.18_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(0.0_f32).expr();
-  let module = writer.finish();
+fn color_gradient(keys: &[(f32, [f32; 4])]) -> Gradient<Vec4> {
+  let mut g = Gradient::new();
+  for &(t, c) in keys {
+    g.add_key(t, Vec4::from_array(c));
+  }
+  g
+}
 
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(1.0, 1.0, 0.9, 1.0));
-  cg.add_key(0.4, Vec4::new(1.0, 0.9, 0.3, 1.0));
-  cg.add_key(1.0, Vec4::new(1.0, 0.5, 0.0, 0.0));
+fn size_gradient(keys: &[(f32, f32)]) -> Gradient<f32> {
+  let mut g = Gradient::new();
+  for &(t, s) in keys {
+    g.add_key(t, s);
+  }
+  g
+}
 
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(40.0));
-  sg.add_key(1.0, Vec3::splat(15.0));
+/// A burst/stream of square particles on a sphere around the emitter.
+#[allow(clippy::too_many_arguments)]
+fn effect(
+  name: &'static str,
+  capacity: u32,
+  spawner: Spawner,
+  lifetime: (f32, f32),
+  radius: f32,
+  dim: ShapeDimension,
+  speed: Option<(f32, f32)>,
+  colors: &[(f32, [f32; 4])],
+  sizes: &[(f32, f32)]
+) -> EffectAsset {
+  let mut fx = EffectAsset::new(capacity, spawner)
+    .with_name(name)
+    .with_lifetime(lifetime.0, lifetime.1)
+    .with_position_sphere(radius, dim)
+    .with_color(color_gradient(colors))
+    .with_size(size_gradient(sizes));
+  if let Some((a, b)) = speed {
+    fx = fx.with_radial_speed(a, b);
+  }
+  fx
+}
 
-  let gun_bullet = effects.add(
-    EffectAsset::new(16, SpawnerSettings::rate(60.0_f32.into()), module)
-      .with_name("gun_bullet")
-      .with_motion_integration(MotionIntegration::None)
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier { center: p_center, radius: p_radius, dimension: ShapeDimension::Volume })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Bullet tracer dot ---
-  // Spawned once per tile on the bullet path. Very bright white flash.
-  // Particles start on a tiny seed sphere so the velocity sphere direction is defined.
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.08_f32).uniform(writer.lit(0.14_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(1.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(10.0_f32).uniform(writer.lit(50.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(1.0, 1.0, 0.9, 1.0));
-  cg.add_key(0.6, Vec4::new(1.0, 0.9, 0.3, 0.9));
-  cg.add_key(1.0, Vec4::new(0.8, 0.5, 0.0, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(12.0));
-  sg.add_key(0.5, Vec3::splat(8.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let bullet_tracer = effects.add(
-    EffectAsset::new(32, SpawnerSettings::once(4.0_f32.into()), writer.finish())
-      .with_name("bullet_tracer")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Bullet impact spark ---
-  // Larger burst at the hit tile.
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.15_f32).uniform(writer.lit(0.30_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(2.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(120.0_f32).uniform(writer.lit(300.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(1.0, 1.0, 0.8, 1.0));
-  cg.add_key(0.3, Vec4::new(1.0, 0.6, 0.0, 1.0));
-  cg.add_key(1.0, Vec4::new(0.5, 0.1, 0.0, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(14.0));
-  sg.add_key(0.4, Vec3::splat(8.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let bullet_spark = effects.add(
-    EffectAsset::new(64, SpawnerSettings::once(28.0_f32.into()), writer.finish())
-      .with_name("bullet_spark")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Grenade explosion ---
-  // Massive burst of orange-red particles spread across the blast area.
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.35_f32).uniform(writer.lit(0.80_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(TILE_SIZE * 2.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(80.0_f32).uniform(writer.lit(500.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(1.0, 1.0, 0.5, 1.0)); // bright flash
-  cg.add_key(0.12, Vec4::new(1.0, 0.6, 0.0, 1.0)); // orange
-  cg.add_key(0.4, Vec4::new(0.9, 0.15, 0.0, 0.9)); // red
-  cg.add_key(0.75, Vec4::new(0.4, 0.05, 0.0, 0.5)); // dark red
-  cg.add_key(1.0, Vec4::new(0.1, 0.0, 0.0, 0.0)); // fade out
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(22.0)); // start big
-  sg.add_key(0.3, Vec3::splat(16.0));
-  sg.add_key(0.7, Vec3::splat(8.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let explosion = effects.add(
-    EffectAsset::new(1024, SpawnerSettings::once(300.0_f32.into()), writer.finish())
-      .with_name("explosion")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Volume
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Laser beam glow ---
-  // Tight cyan/white cluster per tile — very low drift so it looks like a solid beam.
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.15_f32).uniform(writer.lit(0.35_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(2.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(5.0_f32).uniform(writer.lit(25.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(0.8, 1.0, 1.0, 1.0));
-  cg.add_key(0.3, Vec4::new(0.0, 0.9, 1.0, 1.0));
-  cg.add_key(0.7, Vec4::new(0.0, 0.5, 0.8, 0.6));
-  cg.add_key(1.0, Vec4::new(0.0, 0.2, 0.5, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(18.0));
-  sg.add_key(0.4, Vec3::splat(12.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let laser_beam = effects.add(
-    EffectAsset::new(64, SpawnerSettings::once(16.0_f32.into()), writer.finish())
-      .with_name("laser_beam")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Plasma bolt (green, bursty) ---
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.1_f32).uniform(writer.lit(0.25_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(3.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(30.0_f32).uniform(writer.lit(80.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(0.7, 1.0, 0.8, 1.0));
-  cg.add_key(0.3, Vec4::new(0.2, 1.0, 0.3, 1.0));
-  cg.add_key(0.7, Vec4::new(0.0, 0.6, 0.1, 0.6));
-  cg.add_key(1.0, Vec4::new(0.0, 0.3, 0.0, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(16.0));
-  sg.add_key(0.3, Vec3::splat(12.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let plasma_bolt = effects.add(
-    EffectAsset::new(64, SpawnerSettings::once(8.0_f32.into()), writer.finish())
-      .with_name("plasma_bolt")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Scatter pellet (red-orange, small fast) ---
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.06_f32).uniform(writer.lit(0.12_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(1.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(15.0_f32).uniform(writer.lit(60.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(1.0, 0.8, 0.6, 1.0));
-  cg.add_key(0.5, Vec4::new(1.0, 0.3, 0.1, 0.9));
-  cg.add_key(1.0, Vec4::new(0.5, 0.1, 0.0, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(8.0));
-  sg.add_key(0.5, Vec3::splat(5.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let scatter_pellet = effects.add(
-    EffectAsset::new(32, SpawnerSettings::once(3.0_f32.into()), writer.finish())
-      .with_name("scatter_pellet")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
-
-  // --- Pulse beam (purple, heavy) ---
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.2_f32).uniform(writer.lit(0.5_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(3.0_f32).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(5.0_f32).uniform(writer.lit(20.0_f32)).expr();
-
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(0.9, 0.7, 1.0, 1.0));
-  cg.add_key(0.3, Vec4::new(0.7, 0.2, 1.0, 1.0));
-  cg.add_key(0.7, Vec4::new(0.4, 0.0, 0.7, 0.6));
-  cg.add_key(1.0, Vec4::new(0.2, 0.0, 0.4, 0.0));
-
-  let mut sg: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sg.add_key(0.0, Vec3::splat(22.0));
-  sg.add_key(0.3, Vec3::splat(16.0));
-  sg.add_key(1.0, Vec3::ZERO);
-
-  let pulse_beam = effects.add(
-    EffectAsset::new(64, SpawnerSettings::once(16.0_f32.into()), writer.finish())
-      .with_name("pulse_beam")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sg, screen_space_size: false })
-  );
+fn setup_particle_effects(mut commands: Commands, mut effects: ResMut<Assets<EffectAsset>>) {
+  use ShapeDimension::{Surface, Volume};
+  // Gun bullet: moving emitter; particles flash in place as it sweeps through.
+  let gun_bullet = effects.add(effect(
+    "gun_bullet", 16, Spawner::Rate(60.0), (0.08, 0.18), 0.0, Volume, None,
+    &[(0.0, [1.0, 1.0, 0.9, 1.0]), (0.4, [1.0, 0.9, 0.3, 1.0]), (1.0, [1.0, 0.5, 0.0, 0.0])],
+    &[(0.0, 40.0), (1.0, 15.0)]
+  ));
+  // Bullet tracer dot: spawned once per tile on the bullet path.
+  let bullet_tracer = effects.add(effect(
+    "bullet_tracer", 32, Spawner::Once(4.0), (0.08, 0.14), 1.0, Surface, Some((10.0, 50.0)),
+    &[(0.0, [1.0, 1.0, 0.9, 1.0]), (0.6, [1.0, 0.9, 0.3, 0.9]), (1.0, [0.8, 0.5, 0.0, 0.0])],
+    &[(0.0, 12.0), (0.5, 8.0), (1.0, 0.0)]
+  ));
+  // Bullet impact spark.
+  let bullet_spark = effects.add(effect(
+    "bullet_spark", 64, Spawner::Once(28.0), (0.15, 0.30), 2.0, Surface, Some((120.0, 300.0)),
+    &[(0.0, [1.0, 1.0, 0.8, 1.0]), (0.3, [1.0, 0.6, 0.0, 1.0]), (1.0, [0.5, 0.1, 0.0, 0.0])],
+    &[(0.0, 14.0), (0.4, 8.0), (1.0, 0.0)]
+  ));
+  // Grenade explosion: massive burst across the blast area.
+  let explosion = effects.add(effect(
+    "explosion", 1024, Spawner::Once(300.0), (0.35, 0.80), TILE_SIZE * 2.0, Volume, Some((80.0, 500.0)),
+    &[
+      (0.0, [1.0, 1.0, 0.5, 1.0]),
+      (0.12, [1.0, 0.6, 0.0, 1.0]),
+      (0.4, [0.9, 0.15, 0.0, 0.9]),
+      (0.75, [0.4, 0.05, 0.0, 0.5]),
+      (1.0, [0.1, 0.0, 0.0, 0.0])
+    ],
+    &[(0.0, 22.0), (0.3, 16.0), (0.7, 8.0), (1.0, 0.0)]
+  ));
+  // Laser beam glow: tight cyan cluster per half-tile.
+  let laser_beam = effects.add(effect(
+    "laser_beam", 64, Spawner::Once(16.0), (0.15, 0.35), 2.0, Surface, Some((5.0, 25.0)),
+    &[(0.0, [0.8, 1.0, 1.0, 1.0]), (0.3, [0.0, 0.9, 1.0, 1.0]), (0.7, [0.0, 0.5, 0.8, 0.6]), (1.0, [0.0, 0.2, 0.5, 0.0])],
+    &[(0.0, 18.0), (0.4, 12.0), (1.0, 0.0)]
+  ));
+  // Plasma bolt (green, bursty).
+  let plasma_bolt = effects.add(effect(
+    "plasma_bolt", 64, Spawner::Once(8.0), (0.1, 0.25), 3.0, Surface, Some((30.0, 80.0)),
+    &[(0.0, [0.7, 1.0, 0.8, 1.0]), (0.3, [0.2, 1.0, 0.3, 1.0]), (0.7, [0.0, 0.6, 0.1, 0.6]), (1.0, [0.0, 0.3, 0.0, 0.0])],
+    &[(0.0, 16.0), (0.3, 12.0), (1.0, 0.0)]
+  ));
+  // Scatter pellet (red-orange, small fast).
+  let scatter_pellet = effects.add(effect(
+    "scatter_pellet", 32, Spawner::Once(3.0), (0.06, 0.12), 1.0, Surface, Some((15.0, 60.0)),
+    &[(0.0, [1.0, 0.8, 0.6, 1.0]), (0.5, [1.0, 0.3, 0.1, 0.9]), (1.0, [0.5, 0.1, 0.0, 0.0])],
+    &[(0.0, 8.0), (0.5, 5.0), (1.0, 0.0)]
+  ));
+  // Pulse beam (purple, heavy).
+  let pulse_beam = effects.add(effect(
+    "pulse_beam", 64, Spawner::Once(16.0), (0.2, 0.5), 3.0, Surface, Some((5.0, 20.0)),
+    &[(0.0, [0.9, 0.7, 1.0, 1.0]), (0.3, [0.7, 0.2, 1.0, 1.0]), (0.7, [0.4, 0.0, 0.7, 0.6]), (1.0, [0.2, 0.0, 0.4, 0.0])],
+    &[(0.0, 22.0), (0.3, 16.0), (1.0, 0.0)]
+  ));
 
   commands.insert_resource(ParticleEffects {
     gun_bullet,
@@ -577,6 +387,7 @@ pub fn spawn_explosion_burst(
   ));
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_liquid_splash(
   commands: &mut Commands,
   effects: &mut Assets<EffectAsset>,
@@ -587,41 +398,13 @@ pub fn spawn_liquid_splash(
   primary: [f32; 3],
   secondary: [f32; 3]
 ) {
-  let writer = ExprWriter::new();
-  let age = writer.lit(0.0_f32).expr();
-  let lifetime = writer.lit(0.2_f32).uniform(writer.lit(0.5_f32)).expr();
-  let p_center = writer.lit(Vec3::ZERO).expr();
-  let p_radius = writer.lit(TILE_SIZE * 0.4).expr();
-  let v_center = writer.lit(Vec3::ZERO).expr();
-  let speed = writer.lit(40.0_f32).uniform(writer.lit(120.0_f32)).expr();
-
   let [pr, pg, pb] = primary;
-  let [sr, sg_, sb] = secondary;
-  let mut cg: bevy_hanabi::Gradient<Vec4> = bevy_hanabi::Gradient::new();
-  cg.add_key(0.0, Vec4::new(sr, sg_, sb, 0.9));
-  cg.add_key(0.4, Vec4::new(pr, pg, pb, 0.7));
-  cg.add_key(1.0, Vec4::new(pr * 0.5, pg * 0.5, pb * 0.5, 0.0));
-
-  let mut sz: bevy_hanabi::Gradient<Vec3> = bevy_hanabi::Gradient::new();
-  sz.add_key(0.0, Vec3::splat(10.0));
-  sz.add_key(0.5, Vec3::splat(6.0));
-  sz.add_key(1.0, Vec3::ZERO);
-
-  let handle = effects.add(
-    EffectAsset::new(64, SpawnerSettings::once(16.0_f32.into()), writer.finish())
-      .with_name("liquid_splash")
-      .init(SetAttributeModifier::new(Attribute::AGE, age))
-      .init(SetAttributeModifier::new(Attribute::LIFETIME, lifetime))
-      .init(SetPositionSphereModifier {
-        center: p_center,
-        radius: p_radius,
-        dimension: ShapeDimension::Surface
-      })
-      .init(SetVelocitySphereModifier { center: v_center, speed })
-      .render(ColorOverLifetimeModifier::new(cg))
-      .render(SizeOverLifetimeModifier { gradient: sz, screen_space_size: false })
-  );
-
+  let [sr, sg, sb] = secondary;
+  let handle = effects.add(effect(
+    "liquid_splash", 64, Spawner::Once(16.0), (0.2, 0.5), TILE_SIZE * 0.4, ShapeDimension::Surface, Some((40.0, 120.0)),
+    &[(0.0, [sr, sg, sb, 0.9]), (0.4, [pr, pg, pb, 0.7]), (1.0, [pr * 0.5, pg * 0.5, pb * 0.5, 0.0])],
+    &[(0.0, 10.0), (0.5, 6.0), (1.0, 0.0)]
+  ));
   commands.spawn((
     ParticleEffect::new(handle),
     Transform::from_translation(grid_world(x, y, level_w, level_h)),

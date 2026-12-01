@@ -1,7 +1,7 @@
 use {crate::{entities::Object,
              level::{Level, LocationType, Tile},
              prefabs::Prefab},
-     bevy::prelude::*,
+     crate::engine::prelude::*,
      std::collections::HashMap};
 
 /// Unique identifier for a Location in the Galaxy.

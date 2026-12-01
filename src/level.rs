@@ -1,4 +1,4 @@
-use {bevy::prelude::Color, enum_assoc::Assoc};
+use {crate::engine::prelude::Color, enum_assoc::Assoc};
 
 /// What kind of place a Location is. Determines atmosphere, procgen strategy, and flavor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

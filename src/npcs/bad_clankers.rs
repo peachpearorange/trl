@@ -3,7 +3,7 @@
 //! machines. They're polite about it. Mostly.
 
 use {crate::{entities::*, quest::CLANKER_FIELD_TEST},
-     bevy::prelude::Color};
+     crate::engine::prelude::Color};
 
 const FIELD_TEST_ID: &str = CLANKER_FIELD_TEST.id;
 static FIELD_TEST_ACCEPT: [QuestAction; 1] = [QuestAction::Start(FIELD_TEST_ID)];

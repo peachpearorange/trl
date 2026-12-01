@@ -6,10 +6,62 @@ Future agents: when you discover non-obvious behavior, ordering constraints, hid
 
 ## What This Repo Is
 
-- Rust + Bevy game project with two binaries:
-  - `trl` (main game) in `src/main.rs`
-  - `editor` (map/content tooling) in `src/editor.rs`
+- Rust game on a small in-crate engine (`src/engine/`, no Bevy). Primary
+  target is single-threaded wasm (WebGL2); native (winit + glutin, OpenGL 3.3)
+  works too and is what dev tooling uses to write repo files.
+- One binary, `trl` (`src/main.rs`). `--features dev` adds the content tools
+  (`src/dev/`): F2 level editor (was the `editor` binary), F3 sprite editor
+  (was `spryte.py`), F4 proc-gen parameter editor; F1 returns to the game.
 - Core gameplay uses ECS systems in `src/main.rs` plus subsystem modules.
+
+## Engine (`src/engine/`)
+
+The engine mirrors the subset of the Bevy API the game was written against, so
+gameplay code still reads `Query`, `Res`, `Commands`, `Single`, etc. Key
+differences / gotchas:
+
+- `ecs.rs` / `query.rs` / `system.rs`: sparse-set components, function systems
+  with param injection, change ticks (`Changed`, `Added`, `is_changed`).
+  `#[derive(Component | Resource | SystemSet | SystemParam | Message | Asset)]`
+  come from the `macros/` proc-macro crate (generated paths are
+  `crate::engine::…`, so derives only work inside this crate).
+- `Commands` are applied right after **each** system (no sync points to think
+  about; `ApplyDeferred` is a no-op).
+- Bevy "required components" are emulated with `Component::on_insert`:
+  `Camera2d`, `Camera`, `Sprite`, `Mesh2d`, `Text2d`, `TilemapChunk` and
+  `ParticleEffect` add `Transform` + `Visibility` if missing. Game queries rely
+  on this (e.g. `&mut Visibility` on glyph entities).
+- A system whose params fail validation (missing resource, `Single` not
+  matching exactly one entity) is skipped silently, like Bevy.
+- Schedules: `PreStartup/Startup/PostStartup` once, then
+  `First/PreUpdate/Update/PostUpdate/Last` per frame. Ordering = chains,
+  `before/after`, set chains; ties keep insertion order. A tuple's `run_if`
+  is evaluated once per frame, before its first system runs.
+- `Last` runs engine bookkeeping: asset-server flush, particles, transform +
+  visibility propagation (`GlobalTransform`, `InheritedVisibility`), UI layout.
+  Rendering happens after `Last` (`platform.rs` → `render/gl.rs`).
+- Assets are ref-counted (`Handle` holds an `Arc`); unreferenced assets are
+  dropped once per frame. `Assets::get_mut` bumps the asset version, which
+  re-uploads it to the GPU next frame — only call it when the value changes.
+- `RenderLayers` are inherited from the nearest ancestor that has them.
+
+### Rendering (`render/`)
+
+- Every camera renders into an sRGB offscreen texture stored top-row-first
+  (y-flipped projection), so `gl_FragCoord.y` counts down from the top like
+  wgpu did. The window camera's target is blitted + sRGB-encoded at the end.
+- Materials are `Material2d` impls that return a GLSL ES 3.0 fragment body and
+  their uniforms/textures (`MaterialDraw`); see `recolor.rs`, `shadow.rs`,
+  `outline.rs`, `post_process.rs` (display composite).
+- Tilemaps are composed on the CPU each time the visible tile window or its
+  tile data changes, then drawn as one quad. `post_process::ccl_recolor` runs
+  on that composed image (connected same-colour blobs get a stable
+  brightness jitter); it replaced a WebGPU compute pass.
+- Particles (`particles.rs`) are CPU-simulated squares in world space.
+- UI (`ui.rs`) is immediate-mode: systems push a `Node` tree into `UiTree`
+  every frame; `UiInput` reports hover/clicks against last frame's layout
+  (ids from `ui_id`). Text uses `assets/fonts/FiraMono-subset.ttf`; glyphs
+  missing from the subset fall back to ASCII.
 
 ## Entrypoints
 
@@ -19,8 +71,15 @@ Future agents: when you discover non-obvious behavior, ordering constraints, hid
   - Registers plugins (`UiPlugin`, `ParticlesPlugin`, `PostProcessPlugin`, `OutlinePlugin`)
   - Spawns world/player/cameras
   - Runs per-frame simulation + rendering systems
-- `src/editor.rs`
-  - Standalone level/object editor and generation tooling path
+- `src/dev/` (only with `--features dev`)
+  - `level_editor.rs` + `level_editor/ui.rs`: canvas editor, WFC preview (G),
+    save/load (`editor_saves/`), prefab export (E → `editor_export.txt`)
+  - `sprite_editor.rs`: 20×20 mask sprites in `assets/textures/space_qud`
+  - `procgen.rs`: natural-planet parameters + minimap preview; "Use for Vera
+    Spera" overrides the in-game generator for this run
+  - `storage.rs`: native = repo files; web = localStorage + browser download
+  - Tools pause the game: `main.rs` gates the game's Update sets and
+    `ui::GameUi` with `dev::game_active`.
 
 ## Runtime Model (High Level)
 
@@ -30,7 +89,8 @@ Future agents: when you discover non-obvious behavior, ordering constraints, hid
 - Visibility is maintained through `Fov` (`src/level.rs` + update systems in `src/main.rs`).
 - UI is resource-driven:
   - gameplay systems update state/resources/log
-  - `src/ui.rs` sync systems mirror that into display resources for Haalka UI
+  - `src/ui.rs` sync systems mirror that into display resources; `build_ui`
+    rebuilds the immediate-mode tree from them every frame
 
 ## Main Gameplay Loop
 
@@ -121,9 +181,9 @@ Most orchestration lives in `src/main.rs`:
 - `TileEntityIndex` is rebuilt from those positions and should be consulted when adding AI/interaction logic.
 - Deferred generation is used for some locations; `Galaxy` can materialize those on demand when docking/navigation occurs.
 - Ability UI and targeting are resource-driven (`TargetingState`, ability slot resources) rather than direct UI mutation.
-- Zone navigation (`apply_pending_navigation`) **despawns every tilemap chunk + entity and respawns fresh ones**, and resets `Fov`. Any cached per-tile *visual* state that persists across frames (e.g. the FOV fade `brightness` grid in `update_fov_visuals`) must key off the live chunk `Entity` and reset when it changes — otherwise stale state plus a "skip if unchanged" optimization leaves the new empty chunk unwritten (tiles render black while entities show, since entities aren't chunk-based and the player isn't FOV-gated).
+- Zone navigation (`apply_pending_navigation`) **despawns every tilemap chunk + entity and respawns fresh ones**, and resets `Fov`. Any cached per-tile *visual* state that persists across frames (e.g. the FOV fade `brightness` grid in `update_fov_visuals`) must key off the live chunk `Entity` and reset when it changes — otherwise stale state plus a "skip if unchanged" optimization leaves the new empty chunk unwritten.
 - `update_fov` rebuilds `Fov` from scratch *every* frame (in the ungated `EveryFrame` set) from the level's opaque tiles plus all `BlocksSight` entities (closed doors). It mutates the resource unconditionally, so `Fov.is_changed()` is effectively always true — don't gate visuals on it.
-- `Assets::get_mut` bumps the asset's change tick **whether or not you write a different value**, forcing `prepare_assets` to re-extract and re-upload that asset to the GPU next frame. So any per-entity visual system that `get_mut`s a `RecolorMaterial` (recolor/animation/flash) costs a GPU re-upload per touched entity. Two rules: (1) only `get_mut` when the value actually changes (read first, compare); (2) gate per-entity visual systems on `Visibility::Hidden` so off-FOV entities don't churn. `update_fov_visuals` already sets each `GlyphVisual` entity's `Visibility` from `fov.is_visible`, so downstream systems (e.g. `animate_walk_sprites`) can skip hidden entities for free. This was a ~10x win on `prepare_assets<RecolorMaterial>` (3.6 → 0.35 ms/frame).
+- `Assets::get_mut` bumps the asset's version **whether or not you write a different value**; for images that means a GPU re-upload. Only `get_mut` when the value actually changes, and gate per-entity visual systems on `Visibility::Hidden` so off-FOV entities don't churn (`update_fov_visuals` sets each `GlyphVisual` entity's `Visibility` from `fov.is_visible`).
 
 ## Practical "Where To Edit" Guide
 

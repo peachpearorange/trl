@@ -23,7 +23,7 @@
 //!    the farthest caverns, and the deepest hoards are supply caches.
 
 use {crate::{entities::*, galaxy::Location, level::{Item, Level, Tile}},
-     bevy::prelude::Color,
+     crate::engine::prelude::Color,
      noise::{Fbm, MultiFractal, NoiseFn, Perlin},
      rand::{Rng, SeedableRng, rngs::SmallRng},
      std::collections::VecDeque};

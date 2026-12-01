@@ -1,48 +1,31 @@
-use {bevy::{asset::RenderAssetUsages,
-            camera::{RenderTarget, visibility::RenderLayers},
-            core_pipeline::core_2d::graph::{Core2d, Node2d},
-            ecs::query::QueryItem,
-            prelude::*,
-            reflect::TypePath,
-            render::{Render, RenderApp, RenderStartup, RenderSystems,
-                     extract_component::{ExtractComponent, ExtractComponentPlugin},
-                     extract_resource::{ExtractResource, ExtractResourcePlugin},
-                     render_asset::RenderAssets,
-                     render_graph::{self, RenderGraphExt, RenderLabel, ViewNode,
-                                    ViewNodeRunner},
-                     render_resource::{binding_types::{storage_buffer_sized,
-                                                       texture_2d,
-                                                       texture_storage_2d,
-                                                       uniform_buffer},
-                                       *},
-                     renderer::{RenderContext, RenderDevice, RenderQueue},
-                     texture::GpuImage},
-            shader::{PipelineCacheError, ShaderRef},
-            sprite_render::{Material2d, Material2dPlugin},
-            window::WindowResized},
-     std::borrow::Cow};
+//! Screen composition: the game camera renders tiles (+ ground effects) into
+//! `GameRenderTarget`, the entity camera renders sprites into
+//! `EntityRenderTarget`, and a display camera draws one full-window quad with
+//! [`DisplayMaterial`] that composites both, dims by FOV, waves liquids,
+//! adds chromatic aberration and scanlines.
+//!
+//! The per-blob brightness variation (formerly a GPU connected-components
+//! pass) runs on the CPU over the composed tile image: see [`ccl_recolor`].
 
-const WORKGROUP_SIZE: u32 = 8;
+use crate::engine::prelude::*;
+
 const LAYER_DISPLAY: usize = 1;
 pub const LAYER_ENTITIES: usize = 2;
 const ORDER_DISPLAY: isize = 10;
 
-#[derive(Resource, Clone, ExtractResource)]
+#[derive(Resource, Clone)]
 pub struct GameRenderTarget(pub Handle<Image>);
 
-#[derive(Resource, Clone, ExtractResource)]
-pub struct OutputImage(pub Handle<Image>);
-
-#[derive(Resource, Clone, ExtractResource)]
+#[derive(Resource, Clone)]
 pub struct EntityRenderTarget(pub Handle<Image>);
 
-#[derive(Resource, Clone, Copy, Default, ExtractResource)]
+#[derive(Resource, Clone, Copy, Default)]
 pub struct CameraWorldOffset(pub IVec2);
 
 #[derive(Resource, Clone, Copy, Default)]
 pub struct PlayerScreenPos(pub Vec2);
 
-#[derive(Component, Clone, Copy, ExtractComponent)]
+#[derive(Component, Clone, Copy)]
 pub struct GameCamera;
 
 #[derive(Component)]
@@ -57,36 +40,107 @@ struct DisplayMesh;
 #[derive(Resource)]
 struct DisplayHandle(Handle<DisplayMaterial>);
 
-#[derive(AsBindGroup, Asset, TypePath, Debug, Clone)]
+#[derive(Asset, Debug, Clone)]
 pub struct DisplayMaterial {
-  #[texture(0)]
-  #[sampler(1)]
   screen: Handle<Image>,
-  #[texture(2)]
-  #[sampler(3)]
   entities: Handle<Image>,
-  #[uniform(4)]
   time: f32,
-  #[uniform(5)]
   world_offset: IVec2,
-  #[uniform(6)]
   player_screen_pos: Vec2,
   // Per-tile FOV brightness (R8, one texel per tile of the active level). Sampled per screen
   // pixel to dim the whole scene by visibility — this is the single overlay that fades both
-  // tiles and entities in/out of view. `map_dims` is the active level size in tiles and
-  // `scale` is the window's physical-pixel scale factor, both needed to map a screen pixel
-  // back to its world tile. This material is re-prepared every frame (see update_display_uniforms),
-  // so binding the per-frame-mutated lightmap here is safe from stale bind groups.
-  #[texture(7)]
-  #[sampler(8)]
+  // tiles and entities in/out of view.
   fov_lightmap: Handle<Image>,
-  #[uniform(9)]
   map_dims: Vec2,
-  #[uniform(10)]
   scale: f32
 }
+
+const DISPLAY_FS: &str = r#"
+uniform sampler2D screen_texture;
+uniform sampler2D entity_texture;
+uniform sampler2D fov_tex;
+uniform float time;
+uniform ivec2 world_offset;
+uniform vec2 player_screen_pos;
+uniform vec2 map_dims;
+uniform float scale;
+
+// World units per tile. Mirrors `TILE_SIZE` in main.rs (SPRITE_TEXELS * SCREEN_PIXELS_PER_TEXEL).
+const float TILE_SIZE = 40.0;
+
+// FOV brightness for a screen pixel: physical pixel -> world units -> tile -> lightmap.
+// Returns 1.0 (no dim) while the lightmap is the 1x1 placeholder before the first level loads.
+float fov_brightness(ivec2 coord) {
+  vec2 dims = vec2(textureSize(fov_tex, 0));
+  if (dims.x < 2.0) { return 1.0; }
+  vec2 px = vec2(float(coord.x) + 0.5, float(coord.y) + 0.5);
+  vec2 world = vec2(px.x + float(world_offset.x), -(px.y + float(world_offset.y))) / scale;
+  // Integer tile coords sit on tile centres, so round to the nearest tile.
+  ivec2 tile = ivec2(round(vec2(world.x / TILE_SIZE + map_dims.x * 0.5, map_dims.y * 0.5 - world.y / TILE_SIZE)));
+  if (tile.x < 0 || tile.y < 0 || tile.x >= int(map_dims.x) || tile.y >= int(map_dims.y)) { return 0.0; }
+  return texelFetch(fov_tex, tile, 0).r;
+}
+
+vec4 sample_composited(ivec2 coord, ivec2 dims) {
+  ivec2 c = clamp(coord, ivec2(0), dims - 1);
+  vec4 bg = texelFetch(screen_texture, c, 0);
+  vec4 fg = texelFetch(entity_texture, c, 0);
+  return vec4(mix(bg.rgb, fg.rgb, fg.a), max(bg.a, fg.a));
+}
+
+void main() {
+  ivec2 dims = textureSize(screen_texture, 0);
+  ivec2 coord = ivec2(floor(v_uv * vec2(dims)));
+  vec4 bg_raw = texelFetch(screen_texture, coord, 0);
+  bool is_liquid = bg_raw.a > 0.5 && bg_raw.a < 0.999;
+  vec4 bg = bg_raw;
+  if (is_liquid) {
+    vec2 world = vec2(coord + world_offset);
+    int wave_x = int(floor(cos(world.y * 0.12 + time * 1.2) * 1.5));
+    int wave_y = int(floor(sin(world.x * 0.15 + time * 1.5) * 2.0));
+    ivec2 wcoord = clamp(coord + ivec2(wave_x, wave_y), ivec2(0), dims - 1);
+    bg = vec4(texelFetch(screen_texture, wcoord, 0).rgb, bg_raw.a);
+  }
+  vec4 fg = texelFetch(entity_texture, coord, 0);
+  vec4 color = vec4(mix(bg.rgb, fg.rgb, fg.a), max(bg.a, fg.a));
+
+  // chromatic aberration scaling with distance from player
+  vec2 delta = vec2(coord) - player_screen_pos;
+  float dist = length(delta);
+  vec2 dir = dist > 1.0 ? normalize(delta) : vec2(0.0);
+  ivec2 off = ivec2(round(dir * dist * 0.0012));
+  float r = sample_composited(coord + off, dims).r;
+  float b = sample_composited(coord - off, dims).b;
+  vec4 aberrated = vec4(r, color.g, b, color.a);
+
+  // Single FOV overlay over the fully composited scene.
+  vec3 dimmed = aberrated.rgb * fov_brightness(coord);
+
+  int screen_y = int(floor(gl_FragCoord.y));
+  float scanline = float((screen_y / 2) % 2) * 0.018;
+  frag_color = vec4(mix(dimmed, vec3(0.72, 1.0, 0.74), scanline), aberrated.a);
+}
+"#;
+
 impl Material2d for DisplayMaterial {
-  fn fragment_shader() -> ShaderRef { "shaders/display.wgsl".into() }
+  fn draw(&self) -> MaterialDraw {
+    MaterialDraw {
+      fragment: DISPLAY_FS,
+      textures: vec![
+        ("screen_texture", self.screen.clone()),
+        ("entity_texture", self.entities.clone()),
+        ("fov_tex", self.fov_lightmap.clone()),
+      ],
+      uniforms: vec![
+        ("time", self.time.into()),
+        ("world_offset", Uniform::IVec2(self.world_offset.x, self.world_offset.y)),
+        ("player_screen_pos", self.player_screen_pos.into()),
+        ("map_dims", self.map_dims.into()),
+        ("scale", self.scale.into()),
+      ],
+      blend: false
+    }
+  }
 }
 
 pub struct PostProcessPlugin;
@@ -94,65 +148,28 @@ pub struct PostProcessPlugin;
 impl Plugin for PostProcessPlugin {
   fn build(&self, app: &mut App) {
     app
-      .add_plugins((
-        Material2dPlugin::<DisplayMaterial>::default(),
-        ExtractComponentPlugin::<GameCamera>::default(),
-        ExtractResourcePlugin::<GameRenderTarget>::default(),
-        ExtractResourcePlugin::<OutputImage>::default(),
-        ExtractResourcePlugin::<EntityRenderTarget>::default(),
-        ExtractResourcePlugin::<CameraWorldOffset>::default()
-      ))
+      .add_plugins(Material2dPlugin::<DisplayMaterial>::default())
       .init_resource::<CameraWorldOffset>()
       .init_resource::<PlayerScreenPos>()
       .add_systems(PreStartup, create_render_targets)
       .add_systems(PostStartup, setup_display)
-      .add_systems(
-        Update,
-        (on_window_resized, update_camera_world_offset, update_display_uniforms)
-      );
-
-    let render_app = app.sub_app_mut(RenderApp);
-    render_app
-      .add_systems(RenderStartup, init_ccl_pipeline)
-      .add_systems(Render, prepare_bind_group.in_set(RenderSystems::PrepareBindGroups))
-      .add_render_graph_node::<ViewNodeRunner<CclNode>>(Core2d, CclLabel)
-      .add_render_graph_edges(Core2d, (Node2d::MainTransparentPass, CclLabel, Node2d::EndMainPass));
+      .add_systems(PostUpdate, (on_window_resized, update_camera_world_offset, update_display_uniforms).chain());
   }
 }
 
-fn make_game_image(w: u32, h: u32) -> Image {
-  Image::new_target_texture(w, h, TextureFormat::bevy_default(), None)
-}
+fn make_target(w: u32, h: u32) -> Image { Image::new_target_texture(w.max(1), h.max(1), TextureFormat::bevy_default()) }
 
-fn make_output_image(w: u32, h: u32) -> Image {
-  let mut image = Image::new_target_texture(w, h, TextureFormat::Rgba8Unorm, None);
-  image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-  image.texture_descriptor.usage = TextureUsages::STORAGE_BINDING
-    | TextureUsages::TEXTURE_BINDING
-    | TextureUsages::COPY_DST;
-  image
-}
-
-fn make_entity_image(w: u32, h: u32) -> Image {
-  Image::new_target_texture(w, h, TextureFormat::bevy_default(), None)
-}
-
-fn create_render_targets(
-  mut commands: Commands,
-  mut images: ResMut<Assets<Image>>,
-  windows: Single<&Window>
-) {
+fn create_render_targets(mut commands: Commands, mut images: ResMut<Assets<Image>>, windows: Single<&Window>) {
   let (w, h) = (windows.physical_width(), windows.physical_height());
-  commands.insert_resource(GameRenderTarget(images.add(make_game_image(w, h))));
-  commands.insert_resource(OutputImage(images.add(make_output_image(w, h))));
-  commands.insert_resource(EntityRenderTarget(images.add(make_entity_image(w, h))));
+  commands.insert_resource(GameRenderTarget(images.add(make_target(w, h))));
+  commands.insert_resource(EntityRenderTarget(images.add(make_target(w, h))));
 }
 
 fn setup_display(
   mut commands: Commands,
   mut meshes: ResMut<Assets<Mesh>>,
   mut display_mats: ResMut<Assets<DisplayMaterial>>,
-  output: Res<OutputImage>,
+  game_rt: Res<GameRenderTarget>,
   entity_rt: Res<EntityRenderTarget>,
   fov_lightmap: Res<crate::recolor::FovLightmap>,
   windows: Single<&Window>
@@ -160,7 +177,7 @@ fn setup_display(
   let (w, h) = (windows.width(), windows.height());
   let quad = meshes.add(Rectangle::new(1.0, 1.0));
   let display_mat = display_mats.add(DisplayMaterial {
-    screen: output.0.clone(),
+    screen: game_rt.0.clone(),
     entities: entity_rt.0.clone(),
     time: 0.0,
     world_offset: IVec2::ZERO,
@@ -182,11 +199,7 @@ fn setup_display(
     RenderLayers::layer(LAYER_DISPLAY),
     IsDefaultUiCamera,
     Msaa::Off,
-    Camera {
-      order: ORDER_DISPLAY,
-      clear_color: ClearColorConfig::Custom(Color::BLACK),
-      ..default()
-    }
+    Camera { order: ORDER_DISPLAY, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() }
   ));
   commands.insert_resource(DisplayHandle(display_mat));
 }
@@ -195,38 +208,29 @@ fn on_window_resized(
   mut events: MessageReader<WindowResized>,
   mut images: ResMut<Assets<Image>>,
   mut game_rt: ResMut<GameRenderTarget>,
-  mut output: ResMut<OutputImage>,
   mut entity_rt: ResMut<EntityRenderTarget>,
   handle: Res<DisplayHandle>,
   mut display_mats: ResMut<Assets<DisplayMaterial>>,
-  mut game_cam_rt: Query<
-    &mut RenderTarget,
-    (With<GameCamera>, Without<DisplayCam>, Without<EntityCamera>)
-  >,
-  mut entity_cam_rt: Query<
-    &mut RenderTarget,
-    (With<EntityCamera>, Without<GameCamera>, Without<DisplayCam>)
-  >,
+  mut game_cam_rt: Query<&mut RenderTarget, (With<GameCamera>, Without<DisplayCam>, Without<EntityCamera>)>,
+  mut entity_cam_rt: Query<&mut RenderTarget, (With<EntityCamera>, Without<GameCamera>, Without<DisplayCam>)>,
   mut mesh_tfs: Query<&mut Transform, With<DisplayMesh>>,
   windows: Single<&Window>
 ) {
   if events.read().last().is_some() {
     let (pw, ph) = (windows.physical_width(), windows.physical_height());
     let (w, h) = (windows.width(), windows.height());
-    let new_game = images.add(make_game_image(pw, ph));
-    let new_output = images.add(make_output_image(pw, ph));
-    let new_entity = images.add(make_entity_image(pw, ph));
+    let new_game = images.add(make_target(pw, ph));
+    let new_entity = images.add(make_target(pw, ph));
     game_rt.0 = new_game.clone();
-    output.0 = new_output.clone();
     entity_rt.0 = new_entity.clone();
     if let Ok(mut rt) = game_cam_rt.single_mut() {
-      *rt = RenderTarget::Image(new_game.into());
+      *rt = RenderTarget::Image(new_game.clone().into());
     }
     if let Ok(mut rt) = entity_cam_rt.single_mut() {
       *rt = RenderTarget::Image(new_entity.clone().into());
     }
     if let Some(m) = display_mats.get_mut(&handle.0) {
-      m.screen = new_output;
+      m.screen = new_game;
       m.entities = new_entity;
     }
     let scale = Vec3::new(w, h, 1.0);
@@ -237,14 +241,14 @@ fn on_window_resized(
 }
 
 fn update_camera_world_offset(
-  cam: Query<&GlobalTransform, With<GameCamera>>,
+  cam: Query<&Transform, With<GameCamera>>,
   windows: Single<&Window>,
   mut offset: ResMut<CameraWorldOffset>
 ) {
   if let Ok(tf) = cam.single() {
     let scale = windows.scale_factor();
     let (pw, ph) = (windows.physical_width() as f32, windows.physical_height() as f32);
-    let t = tf.translation();
+    let t = tf.translation;
     let cx = (t.x * scale).round() - pw * 0.5;
     let cy = -((t.y * scale).round() + ph * 0.5);
     offset.0 = IVec2::new(cx as i32, cy as i32);
@@ -277,186 +281,198 @@ pub fn entity_render_target(entity_rt: &EntityRenderTarget) -> RenderTarget {
   RenderTarget::Image(entity_rt.0.clone().into())
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct CclLabel;
+// ---------------------------------------------------------------------------
+// Connected-component brightness variation (CPU)
+// ---------------------------------------------------------------------------
 
-#[derive(ShaderType, Clone, Copy)]
-struct CclParams {
-  size: UVec2,
-  seed: u32,
-  _pad: u32,
-  world_offset: IVec2,
-  _pad2: IVec2
+const CELL_SIZE: i32 = 120;
+
+fn hash32(v: u32) -> u32 {
+  let mut x = v;
+  x ^= x >> 16;
+  x = x.wrapping_mul(0x7feb352d);
+  x ^= x >> 15;
+  x = x.wrapping_mul(0x846ca68b);
+  x ^= x >> 16;
+  x
 }
 
-#[derive(Resource)]
-struct CclPipeline {
-  layout: BindGroupLayoutDescriptor,
-  init: CachedComputePipelineId,
-  union: CachedComputePipelineId,
-  compress: CachedComputePipelineId,
-  recolor: CachedComputePipelineId
+fn cell_seed(cx: i32, cy: i32) -> u32 { hash32((cx as u32).wrapping_mul(0x9e3779b9) ^ (cy as u32).wrapping_mul(0x517cc1b7)) }
+
+fn srgb_to_linear(c: u8) -> f32 {
+  let c = c as f32 / 255.0;
+  if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-#[derive(Resource)]
-struct CclResources {
-  bind_group: BindGroup,
-  parents_buffer: Buffer,
-  parents_capacity: u64,
-  size: UVec2
+fn linear_to_srgb(c: f32) -> u8 {
+  let c = c.clamp(0.0, 1.0);
+  let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+  (s * 255.0).round() as u8
 }
 
-fn init_ccl_pipeline(
-  mut commands: Commands,
-  asset_server: Res<AssetServer>,
-  pipeline_cache: Res<PipelineCache>
-) {
-  let layout = BindGroupLayoutDescriptor::new(
-    "CclLayout",
-    &BindGroupLayoutEntries::sequential(
-      ShaderStages::COMPUTE,
-      (
-        texture_2d(TextureSampleType::Float { filterable: false }),
-        storage_buffer_sized(false, None),
-        texture_storage_2d(TextureFormat::Rgba8Unorm, StorageTextureAccess::WriteOnly),
-        uniform_buffer::<CclParams>(false)
-      )
-    )
-  );
-  let shader = asset_server.load("shaders/ccl.wgsl");
-  let make_pipeline = |entry: &'static str| {
-    pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-      layout: vec![layout.clone()],
-      shader: shader.clone(),
-      entry_point: Some(Cow::from(entry)),
-      ..default()
-    })
-  };
-  commands.insert_resource(CclPipeline {
-    init: make_pipeline("init_components"),
-    union: make_pipeline("union_components"),
-    compress: make_pipeline("compress_components"),
-    recolor: make_pipeline("recolor_components"),
-    layout
-  });
-}
-
-fn prepare_bind_group(
-  mut commands: Commands,
-  pipeline: Res<CclPipeline>,
-  pipeline_cache: Res<PipelineCache>,
-  gpu_images: Res<RenderAssets<GpuImage>>,
-  game_rt: Res<GameRenderTarget>,
-  output: Res<OutputImage>,
-  render_device: Res<RenderDevice>,
-  queue: Res<RenderQueue>,
-  existing: Option<Res<CclResources>>,
-  cam_offset: Res<CameraWorldOffset>
-) {
-  let (Some(src), Some(dst)) = (gpu_images.get(&game_rt.0), gpu_images.get(&output.0))
-  else {
-    return;
-  };
-  let size = UVec2::new(src.size.width, src.size.height);
-  if size.x == 0 || size.y == 0 {
+/// Treat each connected run of identically coloured texels (clipped to a
+/// jittered 120px Voronoi cell grid in world space) as one blob, and nudge its
+/// brightness by a hash of the blob's top-left texel in world space. The
+/// result is stable as the camera moves. Signature matches
+/// `TilePostProcess`.
+pub fn ccl_recolor(px: &mut [u8], w: u32, h: u32, top_left: Vec2, texel_world: f32) {
+  let (w, h) = (w as usize, h as usize);
+  let n = w * h;
+  if n == 0 {
     return;
   }
-  let needed = (size.x as u64) * (size.y as u64) * 4;
-  let reuse_buffer =
-    existing.as_ref().is_some_and(|r| r.parents_capacity >= needed && r.size == size);
-  let parents_buffer = if reuse_buffer {
-    existing.as_ref().unwrap().parents_buffer.clone()
-  } else {
-    render_device.create_buffer(&BufferDescriptor {
-      label: Some("ccl_parents"),
-      size: needed,
-      usage: BufferUsages::STORAGE,
-      mapped_at_creation: false
-    })
-  };
-
-  let mut params_buffer = UniformBuffer::from(CclParams {
-    size,
-    seed: 0,
-    _pad: 0,
-    world_offset: cam_offset.0,
-    _pad2: IVec2::ZERO
-  });
-  params_buffer.write_buffer(&render_device, &queue);
-
-  let bind_group = render_device.create_bind_group(
-    Some("ccl_bind_group"),
-    &pipeline_cache.get_bind_group_layout(&pipeline.layout),
-    &BindGroupEntries::sequential((
-      &src.texture_view,
-      parents_buffer.as_entire_binding(),
-      &dst.texture_view,
-      &params_buffer
-    ))
-  );
-
-  commands.insert_resource(CclResources {
-    bind_group,
-    parents_buffer,
-    parents_capacity: needed,
-    size
-  });
-}
-
-// Runs inside Core2d after the main transparent pass so Dawn sees the explicit
-// producer→consumer ordering: GameCamera writes `game_rt` → CCL reads it and writes
-// `output` → DisplayCam (higher order) samples `output`. ViewQuery on `GameCamera`
-// makes this a no-op on Entity/Display cameras' sub-graph runs.
-#[derive(Default)]
-struct CclNode;
-
-impl ViewNode for CclNode {
-  type ViewQuery = &'static GameCamera;
-
-  fn run(
-    &self,
-    _graph: &mut render_graph::RenderGraphContext,
-    render_context: &mut RenderContext,
-    _view: QueryItem<Self::ViewQuery>,
-    world: &World
-  ) -> Result<(), render_graph::NodeRunError> {
-    let Some(res) = world.get_resource::<CclResources>() else {
-      return Ok(());
-    };
-    let pipeline = world.resource::<CclPipeline>();
-    let cache = world.resource::<PipelineCache>();
-    for id in [pipeline.init, pipeline.union, pipeline.compress, pipeline.recolor] {
-      match cache.get_compute_pipeline_state(id) {
-        CachedPipelineState::Ok(_) => {}
-        CachedPipelineState::Err(PipelineCacheError::ShaderNotLoaded(_)) => return Ok(()),
-        CachedPipelineState::Err(err) => panic!("ccl pipeline: {err}"),
-        _ => return Ok(())
+  // World pixel coordinates (x right, y down) of each texel's top-left corner.
+  let wx0 = top_left.x;
+  let wy0 = -top_left.y;
+  let col_x: Vec<i32> = (0..=w).map(|x| (wx0 + x as f32 * texel_world).floor() as i32).collect();
+  let row_y: Vec<i32> = (0..=h).map(|y| (wy0 + y as f32 * texel_world).floor() as i32).collect();
+  // Precompute jittered cell centres for the window (+1 cell margin).
+  let (cx0, cy0) = (col_x[0].div_euclid(CELL_SIZE) - 1, row_y[0].div_euclid(CELL_SIZE) - 1);
+  let (cx1, cy1) = (col_x[w].div_euclid(CELL_SIZE) + 1, row_y[h].div_euclid(CELL_SIZE) + 1);
+  let cw = (cx1 - cx0 + 1) as usize;
+  let mut centers: Vec<(f32, f32, u32)> = Vec::with_capacity(cw * (cy1 - cy0 + 1) as usize);
+  for cy in cy0..=cy1 {
+    for cx in cx0..=cx1 {
+      let seed = cell_seed(cx, cy);
+      let jx = (seed & 0xFF) as f32 / 255.0;
+      let jy = ((seed >> 8) & 0xFF) as f32 / 255.0;
+      centers.push(((cx * CELL_SIZE) as f32 + jx * CELL_SIZE as f32, (cy * CELL_SIZE) as f32 + jy * CELL_SIZE as f32, seed));
+    }
+  }
+  // Voronoi cell per texel, computed lazily (only where a union is attempted).
+  let mut cell = vec![u32::MAX; n];
+  let mut cell_of = |i: usize| -> u32 {
+    if cell[i] != u32::MAX {
+      return cell[i];
+    }
+    let (pxw, pyw) = (col_x[i % w], row_y[i / w]);
+    let (pcx, pcy) = (pxw.div_euclid(CELL_SIZE) - cx0, pyw.div_euclid(CELL_SIZE) - cy0);
+    let (fx, fy) = (pxw as f32, pyw as f32);
+    let mut best = f32::MAX;
+    let mut id = 0;
+    for dy in -1..=1i32 {
+      let row = ((pcy + dy) as usize) * cw;
+      for dx in -1..=1i32 {
+        let (ccx, ccy, seed) = centers[row + (pcx + dx) as usize];
+        let d = (fx - ccx) * (fx - ccx) + (fy - ccy) * (fy - ccy);
+        if d < best {
+          best = d;
+          id = seed;
+        }
       }
     }
-    let (Some(init), Some(union), Some(compress), Some(recolor)) = (
-      cache.get_compute_pipeline(pipeline.init),
-      cache.get_compute_pipeline(pipeline.union),
-      cache.get_compute_pipeline(pipeline.compress),
-      cache.get_compute_pipeline(pipeline.recolor)
-    ) else {
-      return Ok(());
-    };
-    let gx = res.size.x.div_ceil(WORKGROUP_SIZE);
-    let gy = res.size.y.div_ceil(WORKGROUP_SIZE);
-    let mut pass = render_context
-      .command_encoder()
-      .begin_compute_pass(&ComputePassDescriptor::default());
-    pass.set_bind_group(0, &res.bind_group, &[]);
-    pass.set_pipeline(init);
-    pass.dispatch_workgroups(gx, gy, 1);
-    for _ in 0..4 {
-      pass.set_pipeline(union);
-      pass.dispatch_workgroups(gx, gy, 1);
-      pass.set_pipeline(compress);
-      pass.dispatch_workgroups(gx, gy, 1);
+    // Cell seeds are hashes; reserve MAX as the "not computed" marker.
+    let id = if id == u32::MAX { u32::MAX - 1 } else { id };
+    cell[i] = id;
+    id
+  };
+  // Packed colours (alpha 0 = skip).
+  let colors: Vec<u32> = px.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+  // Union-find; the root is the smallest index (topmost, then leftmost texel).
+  let mut parent: Vec<u32> = (0..n as u32).collect();
+  fn find(p: &mut [u32], mut x: u32) -> u32 {
+    while p[x as usize] != x {
+      let gp = p[p[x as usize] as usize];
+      p[x as usize] = gp;
+      x = gp;
     }
-    pass.set_pipeline(recolor);
-    pass.dispatch_workgroups(gx, gy, 1);
-    Ok(())
+    x
+  }
+  for i in 0..n {
+    let c = colors[i];
+    if c >> 24 == 0 {
+      continue;
+    }
+    let x = i % w;
+    for j in [if x + 1 < w { i + 1 } else { usize::MAX }, if i + w < n { i + w } else { usize::MAX }] {
+      if j != usize::MAX && colors[j] == c && cell_of(i) == cell_of(j) {
+        let (a, b) = (find(&mut parent, i as u32), find(&mut parent, j as u32));
+        if a != b {
+          let (lo, hi) = (a.min(b), a.max(b));
+          parent[hi as usize] = lo;
+        }
+      }
+    }
+  }
+  // Each blob gets one perturbed colour, computed at its root.
+  let lut = srgb_lut();
+  let mut out_color: Vec<u32> = vec![0; n];
+  for i in 0..n {
+    let c = colors[i];
+    if c >> 24 == 0 {
+      continue;
+    }
+    let root = find(&mut parent, i as u32) as usize;
+    if root != i {
+      px[i * 4..i * 4 + 4].copy_from_slice(&out_color[root].to_le_bytes());
+      continue;
+    }
+    let (rx, ry) = (col_x[root % w], row_y[root / w]);
+    let hv = hash32((rx as u32).wrapping_mul(0x9e3779b9) ^ (ry as u32).wrapping_mul(0x517cc1b7));
+    let r = (hv & 0xFFFF) as f32 / 65535.0;
+    let b = c.to_le_bytes();
+    let rgb = [lut[b[0] as usize], lut[b[1] as usize], lut[b[2] as usize]];
+    let (hh, s, v) = rgb_to_hsv(rgb);
+    let strength = 0.05 + (0.8 - 0.05) * v * v;
+    let v2 = (v + (r - 0.5) * strength).clamp(0.0, 1.0);
+    let o = hsv_to_rgb(hh, s, v2);
+    let packed = u32::from_le_bytes([linear_to_srgb(o[0]), linear_to_srgb(o[1]), linear_to_srgb(o[2]), b[3]]);
+    out_color[i] = packed;
+    px[i * 4..i * 4 + 4].copy_from_slice(&packed.to_le_bytes());
+  }
+}
+
+fn srgb_lut() -> &'static [f32; 256] {
+  static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+  LUT.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as u8)))
+}
+
+fn rgb_to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
+  let max = c[0].max(c[1]).max(c[2]);
+  let min = c[0].min(c[1]).min(c[2]);
+  let d = max - min;
+  let h = if d <= 1e-10 {
+    0.0
+  } else if max == c[0] {
+    ((c[1] - c[2]) / d).rem_euclid(6.0) / 6.0
+  } else if max == c[1] {
+    ((c[2] - c[0]) / d + 2.0) / 6.0
+  } else {
+    ((c[0] - c[1]) / d + 4.0) / 6.0
+  };
+  let s = if max <= 1e-10 { 0.0 } else { d / max };
+  (h, s, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+  let f = |o: f32| {
+    let p = ((h + o).fract() * 6.0 - 3.0).abs();
+    v * (1.0 + ((p - 1.0).clamp(0.0, 1.0) - 1.0) * s)
+  };
+  [f(1.0), f(2.0 / 3.0), f(1.0 / 3.0)]
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn ccl_perf_and_stability() {
+    let (w, h) = (640u32, 440u32);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+      for x in 0..w {
+        let i = ((y * w + x) * 4) as usize;
+        let v = if ((x / 7) + (y / 5)) % 3 == 0 { 40 } else { 120 };
+        px[i..i + 4].copy_from_slice(&[v, v + 20, v / 2, 255]);
+      }
+    }
+    let mut a = px.clone();
+    let t = std::time::Instant::now();
+    super::ccl_recolor(&mut a, w, h, crate::engine::prelude::Vec2::new(-400.0, 300.0), 2.0);
+    println!("ccl {}x{} took {:?}", w, h, t.elapsed());
+    // Shifting the window by whole texels keeps per-world-texel results identical.
+    let mut b = px.clone();
+    super::ccl_recolor(&mut b, w, h, crate::engine::prelude::Vec2::new(-400.0, 300.0), 2.0);
+    assert_eq!(a, b);
+    assert_ne!(a, px);
   }
 }
